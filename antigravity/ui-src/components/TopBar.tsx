@@ -18,6 +18,7 @@ interface TopBarProps {
   ageS: number;
   restarting?: boolean;
   onRestartBridge?: () => void;
+  onRefresh?: () => void;
   statsHidden?: boolean;
   onToggleStats?: () => void;
 }
@@ -38,6 +39,7 @@ export function TopBar({
   ageS,
   restarting = false,
   onRestartBridge,
+  onRefresh,
   statsHidden = false,
   onToggleStats,
 }: TopBarProps): JSX.Element {
@@ -159,12 +161,24 @@ export function TopBar({
             })}
           </select>
 
+          {onRefresh && (
+            <button
+              type="button"
+              class="btn sm"
+              id="refreshScopeBtn"
+              title="Force refresh telemetry, subagents, and CLI runs for this scope"
+              onClick={onRefresh}
+            >
+              ↻
+            </button>
+          )}
+
           {onToggleStats && (
             <button
               type="button"
               class="btn sm"
               id="toggleStatsBtn"
-              style="margin-left:auto"
+              style={onRefresh ? '' : 'margin-left:auto'}
               onClick={onToggleStats}
             >
               {statsHidden ? 'Show KPIs' : 'Hide KPIs'}

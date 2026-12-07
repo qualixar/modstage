@@ -12,6 +12,7 @@ each workspace/session owns its own child runs while preserving 37/37 isolation 
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import os
@@ -56,6 +57,35 @@ _SEND_LOCK = threading.Lock()
 _NONCE_LOCK = threading.Lock()
 _UI_NONCES: deque[str] = deque(maxlen=8)
 _APP_MUTATIONS = frozenset({"app_decide", "app_start", "app_send", "app_interrupt", "app_close", "app_board_post", "app_restart_bridge"})
+_RELOAD_LOCK = threading.Lock()
+_MODULE_MTIMES: dict[str, int] = {}
+
+
+def _maybe_reload_live_modules() -> None:
+    """Hot-reload antigravity_telemetry and history when updated on disk so long-lived MCP processes never go stale."""
+    global antigravity_telemetry, history
+    with _RELOAD_LOCK:
+        for mod_name, mod_obj in (("antigravity_telemetry", antigravity_telemetry), ("history", history)):
+            src = getattr(mod_obj, "__file__", None)
+            if not src:
+                continue
+            try:
+                mt = os.stat(src).st_mtime_ns
+            except OSError:
+                continue
+            prev = _MODULE_MTIMES.get(mod_name)
+            if prev is None:
+                _MODULE_MTIMES[mod_name] = mt
+            elif mt != prev:
+                try:
+                    reloaded = importlib.reload(mod_obj)
+                    if mod_name == "antigravity_telemetry":
+                        antigravity_telemetry = reloaded
+                    else:
+                        history = reloaded
+                    _MODULE_MTIMES[mod_name] = mt
+                except Exception:
+                    pass
 
 
 def _stop_pidfile_bridge(home_dir: Path | None = None) -> bool:
@@ -659,6 +689,7 @@ def build_state(
     workspace: str | None = None,
     conversation_id: str | None = None,
 ) -> dict:
+    _maybe_reload_live_modules()
     client = POOL.for_cwd(None)
     agents_res = client.call("GET", "/agents")
     if agents_res.get("error"):
@@ -682,11 +713,20 @@ def build_state(
         all_runs, norm_ws, req_conv_raw, host_session,
     )
 
-    host_subagents = (
-        list(host_session.get("subagent_runs") or [])
-        if (host_session.get("available") and session_mode != "all")
-        else []
-    )
+    if host_session.get("available"):
+        if session_mode == "all":
+            recent_ids = [
+                str(rs.get("id") or "")
+                for rs in (host_session.get("recent_sessions") or [])
+                if isinstance(rs, dict) and rs.get("id")
+            ]
+            host_subagents = antigravity_telemetry.collect_subagents_for_sessions(
+                recent_ids, workspace=norm_ws, limit=60
+            )
+        else:
+            host_subagents = list(host_session.get("subagent_runs") or [])
+    else:
+        host_subagents = []
     sub_by_id = {str(s.get("id") or ""): s for s in host_subagents if s.get("id")}
 
     scoped_ids = {str(r.get("id") or "") for r in scoped_runs}

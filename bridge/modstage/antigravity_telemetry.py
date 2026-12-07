@@ -513,6 +513,27 @@ def collect_subagents(parent_conversation_id: str, workspace: str = "", limit: i
     return subagents
 
 
+def collect_subagents_for_sessions(
+    parent_conversation_ids: list[str],
+    workspace: str = "",
+    limit: int = 60,
+) -> list[dict]:
+    """Return Antigravity native subagents across multiple host sessions (for 'All sessions in folder')."""
+    clean_ids = [str(cid or "").strip() for cid in parent_conversation_ids if str(cid or "").strip()]
+    if not clean_ids:
+        return []
+    combined: list[dict] = []
+    seen: set[str] = set()
+    for pcid in clean_ids[:12]:
+        for s in collect_subagents(pcid, workspace=workspace, limit=30):
+            sid = str(s.get("conversation_id") or s.get("id") or "")
+            if sid and sid not in seen:
+                seen.add(sid)
+                combined.append(s)
+    combined.sort(key=lambda s: float(s.get("ended_at") or s.get("started_at") or 0.0), reverse=True)
+    return combined[:limit]
+
+
 def collect_subagent_detail(subagent: dict, after: int = 0) -> dict:
     """Return read-only live/completed transcript events for an Antigravity subagent."""
     cid = str(subagent.get("conversation_id") or "").strip()

@@ -204,6 +204,7 @@ function ModStageApp() {
     setSessionId('');
     setSelectedRun('');
     setEvents([]);
+    setState((prev) => ({ ...prev, scoped_runs: [], host_subagents: [], detail: null }));
     void refresh(true);
   };
 
@@ -216,6 +217,7 @@ function ModStageApp() {
     setSessionId(sid);
     setSelectedRun('');
     setEvents([]);
+    setState((prev) => ({ ...prev, scoped_runs: [], host_subagents: [], detail: null }));
     void refresh(true);
   };
 
@@ -272,6 +274,11 @@ function ModStageApp() {
         ageS={ageS}
         restarting={restartingBridge}
         onRestartBridge={handleRestartBridge}
+        onRefresh={() => {
+          pollGenRef.current += 1;
+          lastSeqRef.current = 0;
+          void refresh(true);
+        }}
         statsHidden={statsHidden || streamExpanded}
         onToggleStats={() => setStatsHidden((v) => !v)}
       />
