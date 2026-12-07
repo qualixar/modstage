@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+plugin_root="$(cd "$here/.." && pwd)"
+if [ -d "$plugin_root/bridge/modstage" ]; then
+  bridge_dir="$plugin_root/bridge"
+elif [ -d "$(dirname "$plugin_root")/bridge/modstage" ]; then
+  bridge_dir="$(cd "$plugin_root/.." && pwd)/bridge"
+else
+  echo "ModStage bridge directory not found relative to $plugin_root" >&2
+  exit 1
+fi
+exec python3 -c "import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; sys.path.insert(0, sys.argv.pop(1)); m = sys.argv.pop(1); import runpy; runpy.run_module(m, run_name='__main__', alter_sys=True)" "$bridge_dir" modstage.mcp_app "$@"

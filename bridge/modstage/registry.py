@@ -49,6 +49,18 @@ BUILTIN: list[dict] = [
      "color": "#8E9AAF", "steer": "queue", "model_args": [], "model_via": "acp-config"},
     {"id": "hermes", "name": "Hermes", "protocol": "acp", "command": ["hermes", "acp"],
      "color": "#E4572E", "steer": "queue", "model_args": [], "model_via": "acp-config"},
+    {"id": "claude", "name": "Claude", "protocol": "cli-stream",
+     "command": ["claude", "--output-format", "stream-json", "--verbose"],
+     "auto_args": ["--dangerously-skip-permissions"], "ask_args": ["--permission-mode", "default"],
+     "approvals": "cli", "color": "#F28B6E", "steer": "queue",
+     "model_args": ["--model", "{model}"], "effort_args": ["--effort", "{effort}"],
+     "efforts": ["low", "medium", "high", "xhigh", "max"]},
+    {"id": "qoder", "name": "Qoder", "protocol": "cli-stream",
+     "command": ["qodercli", "--output-format", "stream-json"],
+     "auto_args": ["--permission-mode", "bypass_permissions"], "ask_args": ["--permission-mode", "dont_ask"],
+     "approvals": "cli", "color": "#D4E157", "steer": "queue",
+     "model_args": ["-m", "{model}"], "effort_args": ["--reasoning-effort", "{effort}"],
+     "efforts": ["low", "medium", "high", "xhigh", "max"]},
 ]
 
 # How to get each CLI when it is missing: shown in the panel, by stage_agents and in the "not installed" error.
@@ -62,6 +74,8 @@ INSTALL = {
     "qwen": "npm install -g @qwen-code/qwen-code",
     "opencode": "npm install -g opencode-ai",
     "hermes": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash (Windows: iex (irm https://hermes-agent.nousresearch.com/install.ps1))",
+    "claude": "curl -fsSL https://claude.ai/install.sh | bash",
+    "qoder": "npm install -g @qoder-ai/qodercli",
 }
 for _spec in BUILTIN:
     _spec["install"] = INSTALL[_spec["id"]]
@@ -94,7 +108,7 @@ def load() -> dict[str, dict]:
                 agents.pop(entry["id"], None)
                 continue
             merged = {**agents.get(entry["id"], {"steer": "queue", "color": "#CDD6F4", "model_args": []}), **entry}
-            if merged.get("protocol") not in ("acp", "codex-app-server", "muse-msp", "stream-json") or not merged.get("command"):
+            if merged.get("protocol") not in ("acp", "codex-app-server", "muse-msp", "stream-json", "cli-stream") or not merged.get("command"):
                 continue
             agents[entry["id"]] = merged
     return agents
@@ -133,9 +147,13 @@ def _approval_note(spec: dict) -> str:
         if block.get("mode") in ("off", "yolo", "never"):
             return f"approvals are off in {cfg} (approvals.mode: {block['mode']}); ModStage cannot ask you first"
     if spec.get("approvals") == "cli":
-        return AGY_NOTE if spec.get("ask_readonly") == "agy-project" else (
-            "headless agy cannot ask for permission: in ask mode it refuses anything that needs it, and the panel "
-            "shows what it refused. Auto mode allows everything (its skip-permissions flag)")
+        if spec.get("ask_readonly") == "agy-project":
+            return AGY_NOTE
+        if spec["id"] in ("claude", "qoder"):
+            return (f"headless {spec['id']} cannot prompt interactively: ask mode blocks unapproved edits/commands. "
+                    "Use autonomy \"auto\" when you want it to edit files")
+        return ("headless agy cannot ask for permission: in ask mode it refuses anything that needs it, and the panel "
+                "shows what it refused. Auto mode allows everything (its skip-permissions flag)")
     return ""
 
 
@@ -156,6 +174,7 @@ MODEL_SOURCES: dict[str, tuple[list[str], str]] = {
     "grok": (["grok", "models"], "bullets"),
     "antigravity": (["agy", "models"], "tabbed"),
     "opencode": (["opencode", "models", "--verbose"], "opencode_verbose"),
+    "qoder": (["qodercli", "--list-models"], "qoder_lines"),
 }
 _models: dict[str, dict] = {}
 _models_lock = threading.Lock()
@@ -201,6 +220,11 @@ def parse_models(kind: str, text: str) -> tuple[list[dict], str]:
             if "\t" in line:
                 mid, label = line.split("\t", 1)
                 models.append({"id": mid.strip(), "label": label.strip()})
+    elif kind == "qoder_lines":
+        for line in text.splitlines():
+            s = line.strip()
+            if s and s.upper() != "MODEL" and " " not in s:
+                models.append({"id": s, "label": s})
     else:
         for line in text.splitlines():
             s = line.strip()
@@ -350,11 +374,14 @@ def capped(models: list[dict]) -> list[dict]:
 
 def _source_stamp(agent_id: str) -> tuple:
     """Modification times of the files a list depends on, so a list is fetched again when they change
-    (a provider added in OpenCode shows up without restarting the bridge)."""
-    if agent_id != "opencode":
+    (a provider added in OpenCode or a new model in Claude shows up without restarting the bridge)."""
+    if agent_id == "claude":
+        files = [Path.home() / ".claude.json", Path.home() / ".claude" / "settings.json"]
+    elif agent_id == "opencode":
+        data, config = _opencode_dirs()
+        files = [data / "auth.json"] + [config / n for n in ("opencode.json", "opencode.jsonc", "config.json")]
+    else:
         return ()
-    data, config = _opencode_dirs()
-    files = [data / "auth.json"] + [config / n for n in ("opencode.json", "opencode.jsonc", "config.json")]
     stamp = []
     for f in files:
         try:
@@ -385,6 +412,10 @@ def _configured_default(agent_id: str, models: list[dict] | None = None) -> str:
             return str(_opencode_config().get("model") or "")
         if agent_id == "hermes":
             return _yaml_block((_hermes_home() / "config.yaml").read_text(), "model").get("default", "")
+        if agent_id == "claude":
+            return str(_read_json(home / ".claude" / "settings.json").get("model") or "")
+        if agent_id == "qoder":
+            return "Efficient" if any(m.get("id") == "Efficient" for m in models or []) else ""
     except (OSError, ValueError, IndexError):
         pass
     return ""
@@ -427,6 +458,8 @@ def configured_effort(agent_id: str, model: str = "") -> str:
             for line in (Path(os.environ.get("GROK_HOME", home / ".grok")) / "config.toml").read_text().splitlines():
                 if line.strip().startswith("default_reasoning_effort"):
                     return line.split("=", 1)[1].strip().strip('"')
+        if agent_id == "claude":
+            return str(_read_json(home / ".claude" / "settings.json").get("effortLevel") or "")
     except (OSError, ValueError, IndexError, AttributeError):
         pass
     return ""
@@ -494,10 +527,40 @@ def _store(agent_id: str, models: list[dict], default: str) -> None:
                              "stamp": _source_stamp(agent_id)}
 
 
+def _claude_catalog() -> tuple[list[dict], str]:
+    """Build Claude Code's model list dynamically from rolling aliases + ~/.claude.json additionalModelOptionsCache."""
+    models: list[dict] = [
+        {"id": "sonnet", "label": "Sonnet (latest)"},
+        {"id": "opus", "label": "Opus (latest)"},
+        {"id": "haiku", "label": "Haiku (latest)"},
+    ]
+    seen = {m["id"] for m in models}
+    try:
+        cfg = _read_json(Path.home() / ".claude.json")
+        for opt in cfg.get("additionalModelOptionsCache") or []:
+            if not isinstance(opt, dict):
+                continue
+            mid = str(opt.get("value") or "").strip()
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            label = str(opt.get("label") or mid).strip()
+            desc = str(opt.get("description") or "").split("·")[0].strip()
+            models.append({"id": mid, "label": f"{label} ({desc})" if desc and desc != label else label})
+    except (OSError, ValueError):
+        pass
+    default = _configured_default("claude") or "sonnet"
+    if default and default not in seen:
+        models.insert(0, {"id": default, "label": default})
+    return models, default
+
+
 def _fetch_models(agent_id: str) -> None:
     models, default = [], ""
     source = MODEL_SOURCES.get(agent_id)
-    if agent_id == "kimi":
+    if agent_id == "claude":
+        models, default = _claude_catalog()
+    elif agent_id == "kimi":
         try:
             models, default = kimi_catalog((Path.home() / ".kimi" / "config.toml").read_text())
         except (OSError, ValueError):
@@ -565,32 +628,92 @@ def _listing(agent_id: str) -> dict:
     cached = _models.get(agent_id)
     spec = load().get(agent_id) or {}
     if not cached:
-        return {"models": [], "default_model": _configured_default(agent_id), "efforts": spec.get("efforts") or [],
-                "default_effort": configured_effort(agent_id)}
+        if agent_id == "claude":
+            models, default_model = _claude_catalog()
+            return {"models": models, "default_model": default_model,
+                    "efforts": spec.get("efforts") or [], "default_effort": configured_effort(agent_id)}
+        return {"models": [], "default_model": _configured_default(agent_id, []),
+                "efforts": spec.get("efforts") or [], "default_effort": configured_effort(agent_id)}
     default_model = cached["default_model"]
     return {"models": capped(cached["models"]), "default_model": default_model, "efforts": spec.get("efforts") or [],
             "default_effort": efforts_for(agent_id, default_model)[1]}
 
 
-def doctor() -> dict:
-    """What is installed and runnable: shown by the setup check."""
-    report = []
-    for spec in load().values():
-        exe = shutil.which(spec["command"][0])
-        version = ""
-        if exe:
-            try:
-                out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=4)
-                version = (out.stdout or out.stderr).strip().splitlines()[0][:60] if (out.stdout or out.stderr) else ""
-            except (subprocess.TimeoutExpired, OSError):
-                version = "installed"
-        report.append({"id": spec["id"], "name": spec.get("name", spec["id"]), "color": spec.get("color"),
-                       "protocol": spec["protocol"], "steer": spec.get("steer", "queue"),
-                       "installed": bool(exe), "path": exe or "", "version": version,
-                       "command": " ".join(spec["command"]), "note": _approval_note(spec),
-                       "install": install_hint(spec),
-                       "takes_model": bool(spec.get("model_args")) or spec["protocol"] == "codex-app-server"
-                       or bool(spec.get("model_via")),
-                       **_listing(spec["id"])})
-    refresh_models()  # lists older than MODELS_TTL are fetched again in the background
-    return {"agents": report, "config": str(HOME / "agents.json")}
+def _auth_status(agent_id: str, exe: str | None) -> tuple[bool | None, str, str]:
+    """Return (logged_in, account_hint, login_cmd) for CLIs with a fast local auth check."""
+    if not exe:
+        return None, "", ""
+    if agent_id == "claude":
+        try:
+            out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL)
+            data = json.loads(out.stdout or "{}")
+            if data.get("loggedIn"):
+                tier = data.get("planTier") or data.get("subscriptionType") or "signed in"
+                return True, f"Signed in ({tier})", "claude auth login"
+            return False, "Not signed in", "claude auth login"
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            return None, "", "claude auth login"
+    if agent_id == "qoder":
+        try:
+            out = subprocess.run([exe, "status"], capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL)
+            txt = out.stdout or out.stderr or ""
+            if "Email:" in txt or "Username:" in txt:
+                ut = next((ln.split(":", 1)[1].strip() for ln in txt.splitlines() if ln.startswith("User Type:")), "")
+                return True, f"Signed in ({ut})" if ut else "Signed in", "qodercli login"
+            return False, "Not signed in", "qodercli login"
+        except (subprocess.TimeoutExpired, OSError):
+            return None, "", "qodercli login"
+    return None, "", ""
+
+
+_DOCTOR_CACHE: dict[str, object] = {"ts": 0.0, "data": None}
+_DOCTOR_TTL = 30.0
+_DOCTOR_LOCK = threading.Lock()
+
+
+def _probe_one(spec: dict) -> dict:
+    exe = shutil.which(spec["command"][0])
+    version = ""
+    if exe:
+        try:
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=4, stdin=subprocess.DEVNULL)
+            version = (out.stdout or out.stderr).strip().splitlines()[0][:60] if (out.stdout or out.stderr) else ""
+        except (subprocess.TimeoutExpired, OSError):
+            version = "installed"
+    logged_in, auth_hint, login_cmd = _auth_status(spec["id"], exe)
+    return {
+        "id": spec["id"], "name": spec.get("name", spec["id"]), "color": spec.get("color"),
+        "protocol": spec["protocol"], "steer": spec.get("steer", "queue"),
+        "installed": bool(exe), "path": exe or "", "version": version,
+        "logged_in": logged_in, "auth_hint": auth_hint, "login_cmd": login_cmd,
+        "command": " ".join(spec["command"]), "note": _approval_note(spec),
+        "install": install_hint(spec),
+        "takes_model": bool(spec.get("model_args")) or spec["protocol"] == "codex-app-server"
+        or bool(spec.get("model_via")),
+        **_listing(spec["id"]),
+    }
+
+
+def invalidate_doctor_cache() -> None:
+    with _DOCTOR_LOCK:
+        _DOCTOR_CACHE["ts"] = 0.0
+        _DOCTOR_CACHE["data"] = None
+
+
+def doctor(force: bool = False) -> dict:
+    """What is installed and runnable: shown by the setup check (cached with 30s TTL)."""
+    from concurrent.futures import ThreadPoolExecutor
+    with _DOCTOR_LOCK:
+        now = time.time()
+        cached = _DOCTOR_CACHE.get("data")
+        if not force and cached is not None and (now - float(_DOCTOR_CACHE.get("ts") or 0.0)) < _DOCTOR_TTL:
+            refresh_models()
+            return cached  # type: ignore[return-value]
+        specs = list(load().values())
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(specs)))) as pool:
+            report = list(pool.map(_probe_one, specs))
+        refresh_models()  # lists older than MODELS_TTL are fetched again in the background
+        result = {"agents": report, "config": str(HOME / "agents.json")}
+        _DOCTOR_CACHE["ts"] = time.time()
+        _DOCTOR_CACHE["data"] = result
+        return result

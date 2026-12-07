@@ -2,15 +2,15 @@
 // Claude on the watched path. External agents run through ModStage so the user sees them, and nothing in
 // this session talks to the bridge except the mod itself.
 
-const ENGINES = new Set(['codex', 'muse', 'grok', 'agy', 'antigravity', 'kimi', 'qwen', 'opencode', 'hermes'])
+const ENGINES = new Set(['codex', 'muse', 'grok', 'agy', 'antigravity', 'kimi', 'qwen', 'opencode', 'hermes', 'qodercli', 'qoder'])
 // npx / bunx package names that start one of the engines
 const PACKAGES: Record<string, string> = {
   '@openai/codex': 'codex', 'codex': 'codex', '@qwen-code/qwen-code': 'qwen', 'qwen-code': 'qwen',
   'opencode-ai': 'opencode', 'opencode': 'opencode', '@vibe-kit/grok-cli': 'grok', 'kimi-cli': 'kimi',
-  'hermes-agent': 'hermes', 'hermes': 'hermes',
+  'hermes-agent': 'hermes', 'hermes': 'hermes', '@qoder-ai/qodercli': 'qoder',
 }
 // first arguments that never start an agent turn
-const SAFE_FIRST = new Set(['--help', '-h', 'help', '--version', '-V', '-v', 'version', 'login', 'logout', 'auth',
+const SAFE_FIRST = new Set(['--help', '-h', 'help', '--version', '-V', '-v', 'version', '--list-models', 'login', 'logout', 'auth',
   'models', 'model-profile', 'mcp', 'config', 'doctor', 'debug', 'update', 'upgrade', 'plugins', 'skills',
   'sandbox', 'schema', 'trace', 'export', 'completion', 'serve', 'acp', 'stdio'])
 // hermes flags that take a value, so the value is not mistaken for a subcommand
@@ -143,6 +143,7 @@ function turnArgs(args: string[], engine = ''): boolean {
       || !args.some((a, i) => !a.startsWith('-') && !HERMES_VALUE_FLAGS.has(args[i - 1] ?? ''))
   }
   const first = args.find(a => !a.startsWith('-')) ?? args[0] ?? ''
+  if ((engine === 'qoder' || engine === 'qodercli') && first === 'status') return false
   return !(args.length && SAFE_FIRST.has(args[0]!)) && !SAFE_FIRST.has(first)
 }
 
@@ -159,5 +160,8 @@ export function agentLaunchedBy(command: string, depth = 0): string {
  *  written, not commands, and a header name alone reaches nothing, so neither counts. */
 export function touchesBridge(command: string, port = '47321'): boolean {
   const run = stripHeredocs(command)
-  return /\.modstage\/token\b/.test(run) || new RegExp(`(127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0|\\[::1\\]):${port}\\b`).test(run)
+  return /\.modstage\/token\b/.test(run)
+    || new RegExp(`(127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0|\\[::1\\]):${port}\\b`).test(run)
+    || /\bmodstage-cli\s+ui\b/.test(run)
+    || /\bmodstage\.web_ui\b/.test(run)
 }

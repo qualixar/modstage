@@ -33,6 +33,11 @@ ModStage runs coding agents as you, on your machine, as subagents of the Claude 
 - **Guards are conveniences.** Blocking agent CLI launches and the bridge's token and port in Claude's Bash, and stopping Claude's Edit and Write on claimed files, make the safe path the easy one. Neither is a security boundary: an edit made with `sed -i` in Bash is not checked against claims, for example.
 - **Auto mode answers for you.** Start runs in auto mode only for work you would approve anyway. Claude is told to choose auto, and to answer approvals with `stage_decide`, only when you said so in your own words.
 
+## Antigravity MCP App & Standalone Web UI
+
+- **Antigravity UI Nonce & Per-Conversation Allowlist**: Every `resources/read` of `ui://modstage/panel.html` mints an in-memory nonce (`_UI_NONCES`, last 8) injected into `<meta name="ms-nonce">`. All `app_*` mutation calls (`app_decide`, `app_start`, `app_send`, `app_interrupt`, `app_close`, `app_board_post`) require a valid nonce (unless invoked directly by the trusted `web` or `tui` host). Approval `pending[*].id` values are stripped from model-visible results (`open_modstage`, `stage_status`, `stage_wait`), and `stage_*` run operations enforce a per-conversation allowlist (`_run_convs`).
+- **Standalone Web UI (`modstage-cli ui`)**: Refuses to start when `MODSTAGE_RUN_TOKEN` is set (and is blocked by `hooks/guard.ts`). Binds strictly to `127.0.0.1`, validates `Host` and `Origin`, and prints a one-time `/?k=<secret>` launch URL that exchanges once for an `HttpOnly; SameSite=Strict` cookie (`modstage_web`). No secret is embedded in HTML. Local `modstage-cli watch` attaches only via the `0600` `~/.modstage/ui.json` attach secret.
+
 ## Data ModStage keeps
 
 Run logs in `~/.modstage/runs/` hold what the agents saw and did, including file contents and command output. They stay on your machine and are not rotated; delete them when you no longer need them. If SuperLocalMemory is installed and running, run peers (engine and run id) and file claims are mirrored to its local mesh; messages and prompt text are not (set `MODSTAGE_SLM_MESH=0` to turn it off). Nothing leaves `127.0.0.1`.

@@ -53,6 +53,10 @@ let clientFault = ''
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 const RUNNING = new Set(['running', 'starting'])
 const FALLBACK_ENGINES = ['codex', 'muse', 'grok', 'antigravity', 'kimi', 'qwen', 'opencode', 'hermes']
+// bridge engines that run a headless print CLI: in "ask" they cannot prompt, so what needs permission is refused
+export const HEADLESS_ASK = new Set(['claude', 'qoder'])
+// the binary the guard sees -> the engine id stage_start takes
+const ENGINE_ID: Record<string, string> = { agy: 'antigravity', qodercli: 'qoder' }
 
 async function setup($: any): Promise<void> {
   if (env.root) return
@@ -60,6 +64,16 @@ async function setup($: any): Promise<void> {
   env.dataDir = (await $.env.get('MODSTAGE_HOME')) || `${env.home}/.modstage`
   env.useClient = (await $.env.get('MODSTAGE_NO_CLIENT')) !== '1'
   env.root = $.plugin.root
+}
+
+/** True in a Claude that ModStage itself started (the bridge's headless claude engine sets MODSTAGE_RUN_TOKEN for its
+ *  agents). Read each time, not cached: it is a property of the process, and tests run many sessions in one. */
+async function nestedRun($: any): Promise<boolean> {
+  try {
+    return Boolean(await $.env.get('MODSTAGE_RUN_TOKEN'))
+  } catch {
+    return false
+  }
 }
 
 // routes that are not one session's own; every other call carries this session's capability
@@ -712,6 +726,11 @@ export const startDescription = (ids: string[]) =>
   `Runs ask the user before risky actions (autonomy "ask", the default); use "auto" only when the user asked for unattended runs. ` +
   `Antigravity (headless agy) cannot ask: in "ask" it is read-only (web pages, web search, files in its cwd) and refuses writes, ` +
   `shell commands and files outside cwd, ending the turn blocked; for those, start it with autonomy "auto", ideally in an isolated folder. ` +
+  (ids.some(id => HEADLESS_ASK.has(id))
+    ? `${ids.filter(id => HEADLESS_ASK.has(id)).join(' and ')} here ${ids.filter(id => HEADLESS_ASK.has(id)).length > 1 ? 'are their' : 'is its'} headless print CLI ` +
+      `(claude -p / qodercli -p), a separate process from this session's own subagents (the Agent tool); in "ask" it cannot prompt, ` +
+      `so anything that needs permission is refused and listed when the turn ends: use "auto" when it must edit files or run commands. `
+    : '') +
   `Pass owns (file paths or globs) when several agents share a folder, so each knows its files. ` +
   `Returns at once with a run id; then stage_wait, stage_send to message it, stage_interrupt to stop it.`
 
@@ -772,6 +791,10 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     await setup($)
+    // A Claude that ModStage itself started (the headless claude engine) stays out of it: no bridge start, no
+    // stage_* tools. Its own board tools come from the MCP config the bridge passed; nested runs would be
+    // owned by that child session and never reach the user's panel.
+    if (await nestedRun($)) return next(e)
     try {
       await ensureBridge($)
     } catch (err) {
@@ -921,6 +944,7 @@ export const register: Register = on => {
     await select($, started.id)
     const how = started.autonomy === 'auto' ? 'autonomous'
       : e.engine === 'antigravity' ? 'read-only: it may read web pages and files in its folder; writes and commands are refused'
+      : HEADLESS_ASK.has(e.engine) ? 'headless, cannot ask: actions that need permission are refused and listed when the turn ends'
       : 'asks the user before risky actions'
     return text(`Started ${e.engine} run ${started.id} (${how}). ` +
       `The user can watch it in the ModStage panel. Next: stage_wait {run_id: "${started.id}"}, or stage_send to steer it.`)
@@ -1013,14 +1037,20 @@ export const register: Register = on => {
       efforts(a) +
       (a.takes_model ? `\n    model: default ${a.default_model || '(its own config)'}` +
         (a.models?.length ? `; also ${a.models.map(m => m.variant ? `${m.id} (or ${m.variant}: same model, your content may be used for product improvement)` : m.id).join(', ')}` : '; any id the CLI accepts') : '\n    model: fixed by its own config')
-    ).join('\n') + '\nClaude subagents: start them with the Agent tool as usual (model haiku, sonnet, opus or a full id); they appear as ModStage tabs.')
+    ).join('\n') + '\nClaude subagents of this session: start them with the Agent tool as usual (model haiku, sonnet, opus or a full id); they appear as ModStage tabs.' +
+      (list.some(a => a.id === 'claude') ? ' The claude engine above is different: a separate headless claude -p process the bridge runs and resumes.' : ''))
   }).catch(stageError)
 
   // Guard: external agents go through ModStage so they are always visible.
-  on('tool.call', { tool: 'Bash' }, ($, e, next) => {
-    const engine = agentLaunchedBy(String(e.command ?? ''))
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const found = agentLaunchedBy(String(e.command ?? ''))
+    const engine = ENGINE_ID[found] ?? found
+    if (engine && (await nestedRun($))) {
+      return { deny: `modstage: you are an agent ModStage started, so you do not start ${engine} yourself (the user could not watch it). ` +
+        'Post a request on the board (send to the session that started you) if another agent is needed.' }
+    }
     if (engine) {
-      return { deny: `modstage: run ${engine} with stage_start (mcp__modstage__stage_start) so the user can watch it and you can steer it. ` +
+      return { deny: `modstage: run ${engine} with stage_start (mcp__modstage__stage_start, engine "${engine}") so the user can watch it and you can steer it. ` +
         '(--help, --version, login, models and other housekeeping commands are allowed.)' }
     }
     if (touchesBridge(String(e.command ?? ''))) {
@@ -1069,6 +1099,8 @@ export const register: Register = on => {
     const waiting = ((await read($, inbox)) as Pending[]).length
     const working = list.filter(r => RUNNING.has(r.status))
     const band = bandRuns(list)
+    // a Claude Code subagent's tab is claude:<id>; a bridge run of the headless claude engine keeps its own id
+    const native = new Set(liveClaude((await read($, claudeRuns)) as RunSummary[]).map(r => r.id))
     const open = async (id?: string) => {
       ensureTimer($)
       if (id) await select($, id)
@@ -1091,7 +1123,7 @@ export const register: Register = on => {
           <Box key={`band:${r.id}`} flexDirection="row">
             <Text color={colourOf(r)}>{statusGlyph(r.status)}</Text>
             <Button key={`bandbtn:${r.id}`} label={r.engine} plain hover={{ color: colourOf(r) } as any}
-              onPress={() => open(r.engine === 'claude' ? `claude:${r.id}` : r.id)} />
+              onPress={() => open(native.has(r.id) ? `claude:${r.id}` : r.id)} />
           </Box>
         ))}
         {!compact && band.hidden ? <Button key="band-more" label={`+${band.hidden} more`} plain onPress={() => open()} /> : null}
@@ -1150,7 +1182,7 @@ export const register: Register = on => {
     const inboxEl = drawInbox(els, pending, colours, act, pressedNow, (await read($, answered)) as Answered, look)
     const launcherEl = (
       <Box key="native-launch" flexDirection="column" rowGap={1}>
-        {drawLauncher(els, [CLAUDE_AGENT, ...plugged], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look)}
+        {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look)}
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     )
@@ -1181,6 +1213,7 @@ export const register: Register = on => {
         {drawTabs(els, props, n, act)}
         {transcript}
         {bottom}
+        <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT)</Text>
       </Box>
     )
   })

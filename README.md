@@ -1,43 +1,88 @@
 <p align="center">
-  <img src="assets/logo/modstage-logo.png" alt="ModStage logo: four robots on a stage under a spotlight" width="200">
+  <img src="assets/logo/modstage-logo.png" alt="Qualixar ModStage logo: four robots on a stage under a spotlight" width="200">
 </p>
 
 <h1 align="center">Qualixar ModStage</h1>
 
-<p align="center"><b>A Claude Code mod that runs Codex, Grok, Muse, Antigravity, Kimi, Qwen Code, OpenCode, Hermes and Claude as subagents inside Claude Code. Watch every step live, steer them mid-run, approve their risky actions from the panel or from chat.</b></p>
+<h3 align="center">Multi-Agent Mission Control for Google Antigravity, Claude Code &amp; Your Terminal</h3>
+
+<p align="center"><b>Run Codex, Claude Code, Muse, Grok, Qoder, Hermes, OpenCode, Kimi, Qwen Code, and Antigravity side by side. Watch every tool call, file edit, and thinking step live, steer mid-turn, coordinate file leases on one workspace board, approve risky actions from one inbox, and track Workspace &rarr; Session telemetry at zero extra token cost.</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin%20(mod)-D97757">
-  <img alt="Agents: 9" src="https://img.shields.io/badge/agents-9-7AA2F7">
+  <img alt="Google Antigravity SEP-1865 MCP App" src="https://img.shields.io/badge/Google%20Antigravity-SEP--1865%20MCP%20App-4C9BFF">
+  <img alt="Claude Code plugin (mod)" src="https://img.shields.io/badge/Claude%20Code-plugin%20(mod)-D97757">
+  <a href="https://github.com/qualixar/modstage/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/qualixar/modstage?style=flat&logo=github"></a>
+  <img alt="Agents: 10" src="https://img.shields.io/badge/agents-10-7AA2F7">
   <img alt="Python 3.10+, standard library only" src="https://img.shields.io/badge/bridge-Python%203.10%2B%2C%20stdlib%20only-3776AB">
 </p>
 
 <p align="center">
-  <img src="assets/demo/modstage-hero.gif" alt="ModStage demo: eight agents in one Claude Code panel; picking OpenCode and an Anthropic model, starting agents side by side with Hermes among them, and approving a risky action from the inbox" width="900">
+  <b><a href="#install">Install</a></b> ·
+  <b><a href="#three-surfaces-one-local-bridge">Three Surfaces</a></b> ·
+  <b><a href="#supported-agents">Supported Agents (10)</a></b> ·
+  <b><a href="#parent-and-child">Security &amp; Isolation</a></b> ·
+  <b><a href="#documentation">Documentation</a></b>
 </p>
-<p align="center"><sub>Real recordings, no mock-ups. <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-hero.mp4">Download the full 32-second demo (MP4)</a> · <a href="https://www.youtube.com/watch?v=l3DE44PYMWE">11-minute film: What are Claude Code mods?</a></sub></p>
 
-If you pay for more than one AI coding agent, each one lives in its own terminal. When Claude Code shells out to one of them, you see a command go in and an answer come back, and nothing in between: not the files it touched, not the command it is waiting to run, not the moment it got stuck. ModStage is a Claude Code plugin (a "mod") that brings those coding agents into your Claude Code session as visible, steerable subagents, so Claude Code becomes the orchestrator and every other CLI works where you can see it.
+<p align="center">
+  <b>&#11088; If ModStage helps you orchestrate your coding agents with confidence, <a href="https://github.com/qualixar/modstage/stargazers">star the repo</a>. It helps other developers discover it.</b>
+</p>
 
-It comes out of our work on AI Reliability Engineering: an agent you cannot observe is an agent you should not trust with your repository.
+<p align="center">
+  <img src="assets/demo/modstage-antigravity-demo.gif" alt="Qualixar ModStage 75-second Google Antigravity demo: parallel multi-agent runs, Needs-you approvals, mid-turn steering, responsive stream & block controls, Cross-CLI Workspace Board, and zero-token Orchestrator telemetry" width="900">
+</p>
+<p align="center"><sub>Real recordings, no mock-ups. <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-antigravity-demo.mp4">Google Antigravity 75s demo (MP4)</a> · <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-claude-demo.mp4">Claude Code Mod 39s demo (MP4)</a> · <a href="https://www.youtube.com/watch?v=l3DE44PYMWE">11-minute film: What are Claude Code mods?</a></sub></p>
+
+If you pay for more than one AI coding agent, each one lives in its own terminal. When your primary agent shells out to another CLI, you see a command go in and a final answer come back, with nothing in between: not the files it touched, not the command waiting for approval, not the moment it stalled. ModStage brings those CLIs into your workspace as visible, steerable subagents with file-lease coordination and live telemetry.
+
+It comes out of Qualixar's work on **AI Reliability Engineering**: an agent you cannot observe is an agent you should not trust with your repository.
+
+## Three Surfaces, One Local Bridge
+
+All three surfaces connect to the same zero-dependency Python 3.10+ bridge (`127.0.0.1:47321`):
+
+1. **Google Antigravity Native Plugin (`SEP-1865 MCP App`)** — Docks in Antigravity's `aux_pane` side pane and `global` sidebar (`./antigravity/bin/install-antigravity-plugin`). A top-level **Workspace &rarr; Session** scope bar links Antigravity Host Session telemetry, child-CLI runs, Needs-you approvals, Live CLI Stream, and the workspace board. Live UI polling uses `app_*` app-only MCP tools (`visibility: ["app"]`) so watching runs burns zero LLM tokens.
+2. **Claude Code Mod** — Runs natively inside Claude Code (`hooks/`, `.claude-plugin/plugin.json`) with a status band above your prompt, tabbed panel, `($, e, next)` mod architecture, and per-session ownership isolation.
+3. **Standalone Browser &amp; Terminal CLI** — Run `PYTHONPATH=bridge python3 -m modstage.cli ui` for the exact same Preact web panel on `127.0.0.1` (protected by a one-time launch link exchanged for an `HttpOnly` cookie), or `PYTHONPATH=bridge python3 -m modstage.cli watch` for a standard-library `curses` terminal TUI (which automatically attaches to a live `ui` server via `0600 ~/.modstage/ui.json`).
+
+> **Session Isolation Note:** Each surface—a Claude Code session, an Antigravity window, `modstage-cli ui`, and standalone `watch`—runs as its own bridge session. Within Antigravity, runs are also scoped by a per-conversation allowlist (`host_session_id`).
+
+## Roadmap
+
+- **OpenAI Codex Host Plugin** — Native Codex host integration speaking MCP stdio so Codex can orchestrate all 10 CLIs through the same ModStage bridge, workspace board, and telemetry layer.
+
+> **Ask Your Agent to Install It (Zero npm, Zero pip):** Paste this into Google Antigravity, Claude Code, or Codex:
+>
+> ```text
+> Install Qualixar ModStage from https://github.com/qualixar/modstage (Antigravity one-liner: curl -fsSL https://raw.githubusercontent.com/qualixar/modstage/main/scripts/install-antigravity.sh | bash, or Claude Code: claude plugin marketplace add qualixar/modstage && claude plugin install modstage@modstage).
+> ```
 
 ## Why not just open another terminal?
 
-| | A terminal per agent | Claude Code shelling out (`codex exec`, MCP) | ModStage |
+| | A terminal per agent | Primary agent shelling out (`exec`, MCP) | ModStage |
 |---|---|---|---|
 | See each step (tool calls, edits, thinking) | in that terminal only | no: a command in, an answer out | live, every agent in one panel |
-| Steer an agent mid-run | by switching windows | no | from the panel or by asking Claude |
+| Steer an agent mid-run | by switching windows | no | from the panel or by asking your host agent |
 | Its risky actions wait for you | in each CLI's own prompt | the CLI's own setting decides | one inbox, timed out to deny |
 | Two agents in one folder | they overwrite each other | they overwrite each other | file leases, checked at the write |
-| Claude Code knows what the others did | no | only the final answer | it reads their runs and the board |
-| Agents belong to one session | n/a | no | yes, enforced with a per-session secret and tested with 37 attacks before each release |
+| Your primary agent knows what the others did | no | only the final answer | it reads their runs and the board |
+| Agents belong to one session | n/a | no | yes, enforced with a per-session secret and tested with 47 attacks before each release |
 
-## Demo
+## Demos: Google Antigravity &amp; Claude Code
 
-32 seconds, no sound: pick OpenCode with an Anthropic model, start agents side by side (Hermes among them), approve a risky action from the inbox, and watch the runs finish with the cost counted.
+### 1. Google Antigravity (`SEP-1865 MCP App` — 75s)
 
-https://github.com/user-attachments/assets/c9a76bb3-716a-4eda-a2a6-d7d1ca74c750
+Shown in the hero recording above ([download the 75-second MP4](https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-antigravity-demo.mp4)): launch 4 agents in parallel (**Codex**, **Grok**, **Muse**, **Claude**), approve risky commands from the **Needs you** inbox, steer **Muse** mid-turn, use the responsive **S / M / L / Expand** stream and collapsible block controls, coordinate on the **Cross-CLI Workspace Board**, and inspect zero-token **Orchestrator + Child-CLI Telemetry**.
+
+### 2. Claude Code Mod (39s)
+
+39 seconds, 60fps continuous-camera launch film: pick OpenCode with an Anthropic model inside the native Claude Code mod, start agents side by side (Hermes among them), approve a risky action from the inbox, and watch the runs finish with live cost and file leases.
+
+<p align="center">
+  <img src="assets/demo/modstage-claude-demo.gif" alt="ModStage in Claude Code: OpenCode and Hermes running side by side with inbox approvals and live cost" width="900">
+</p>
+<p align="center"><sub><a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-claude-demo.mp4">Download the 39-second Claude Code Mod demo (MP4)</a></sub></p>
 
 The full 11-minute film, [What are Claude Code mods?](https://www.youtube.com/watch?v=l3DE44PYMWE), covers what mods are, the `($, e, next)` idea behind every mod, community mods, a live build with `claude plugin validate` and `claude plugin test`, the security part (mods are not sandboxed), and ModStage.
 
@@ -53,9 +98,10 @@ Claude Code mods, which Anthropic calls Claude Mods, arrived on 1 October 2026 i
 - **Approve from Claude chat.** Tell Claude "allow the curl" and it answers the card with `stage_decide`. Claude only does this on your own words, never because an agent, a file or a web page asked.
 - **Many agents, one folder, no clobbering.** A shared board gives each folder file claims (leases), messages between agents, and a `STATE.md` humans can read. Claude Code is a peer on that board too: agents can message it, and Claude's own edits stop at a file another agent holds.
 - **Model picker per agent**, filled from each CLI's own list (Codex, Grok, Antigravity, OpenCode, Muse, Kimi).
-- **Thinking-effort picker** for the agents that take one (Codex low to ultra, Muse minimal to max, Grok low to high), with the effort your CLI's own config uses marked as the default. Antigravity carries its effort in the model name; OpenCode's ACP mode offers none.
-- **Images.** Hand a run screenshots with `images: ["/abs/path.png"]`: Codex (checked with a real run), plus Muse, Kimi, Qwen Code and OpenCode, whose protocols take images. Grok and Antigravity refuse with a reason instead of dropping the image.
-- **Tokens, context and cost** where the CLI reports them.
+- **Thinking-effort picker** for the agents that take one (Codex low to ultra, Muse minimal to max, Grok low to high, Claude Code `low` to `max`, Qoder reasoning effort), with the effort your CLI's own config uses marked as the default. Antigravity carries its effort in the model name; OpenCode's ACP mode offers none.
+- **Images.** Hand a run screenshots with `images: ["/abs/path.png"]`: Codex (checked with a real run), plus Muse, Kimi, Qwen Code and OpenCode, whose protocols take images. Grok, Antigravity, headless Claude Code, and Qoder refuse image attachments with a clear error instead of dropping them.
+- **Responsive, user-controlled UI.** Narrow Antigravity sidebars stack cleanly with wrapping `Runs (N)` chips, while wide screens (`>= 980px`) switch to a two-column layout. Every block has **Hide / Show** controls, **Live CLI Stream** offers **S / M / L / Expand stream** sizing plus vertical drag-resize, and the error banner includes a one-click **Restart bridge** recovery button.
+- **Tokens, context and cost** where the CLI reports them, plus **Orchestrator per-model context telemetry** in Antigravity (highlighting the tightest active model window and `compact_at` threshold alongside each model's live fill percentage).
 - **Every session owns its agents.** Like Claude Code's own subagents, the agents a session starts appear only in that session, answer only to it, and take messages only from their own siblings. Another session, or an agent that reads ModStage's files, cannot see, steer or approve them (see [Parent and child](#parent-and-child)).
 
 ## Supported agents
@@ -70,45 +116,64 @@ Claude Code mods, which Anthropic calls Claude Mods, arrived on 1 October 2026 i
 | OpenCode | `opencode acp` | queued, or interrupt and send now | yes |
 | Hermes (Nous Research) | `hermes acp` (install: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh \| bash`) | queued, or interrupt and send now | yes, unless `approvals.mode` in Hermes's own config is off (the launcher says so before Start) |
 | Antigravity (Gemini) | `agy` stream-json print mode | queued, or interrupt and send now (restarts agy with a recap) | no: headless agy cannot ask. Ask runs are read-only (web pages, web search, files in its folder); anything else is refused, shown, and the run marked blocked |
-| Claude Code subagents | the mod API and SendMessage | reaches it after its current step | Claude Code's own permission prompts |
+| Claude Code | `claude -p --resume` (Antigravity / CLI) or native mod subagents (Claude Code) | queued / resumed with `--resume` | no: headless, ask mode refuses what needs permission and marks the run blocked; use auto (native mod subagents use Claude Code's prompts) |
+| Qoder | `qodercli -p --resume` | queued / resumed with `--resume` | no: headless, ask mode refuses what needs permission and marks the run blocked; use auto |
 
-Every cell above has a test behind it. The full agent-by-control table, with each limit explained, is in [docs/PARITY-MATRIX.md](docs/PARITY-MATRIX.md), generated by the conformance harness in `bridge/tests/`. Anything else that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added with a few lines of config (see [Add your own agent](#add-your-own-agent)). You use your own CLIs and subscriptions; ModStage never sees your credentials.
+Conformance tests drive the adapters in [bridge/tests/](bridge/tests/) and generate [docs/PARITY-MATRIX.md](docs/PARITY-MATRIX.md). Anything else that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added with a few lines of config (see [Add your own agent](#add-your-own-agent)). You use your own CLIs and subscriptions; ModStage never sees your credentials.
 
 ## Install
 
-One line, in any terminal (the same install for the terminal, the desktop app and VS Code):
+No `npm install` or `pip install` needed. The bridge runs on Python 3.10+ standard library only, and the Antigravity UI is pre-bundled. You only need at least one supported agent CLI installed and signed in.
+
+### 1. Google Antigravity (`SEP-1865 MCP App`)
+
+One-line install in any terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/qualixar/modstage/main/scripts/install-antigravity.sh | bash
+```
+
+Or from a local clone:
+
+```bash
+git clone https://github.com/qualixar/modstage
+cd modstage
+./antigravity/bin/install-antigravity-plugin
+```
+
+Restart Antigravity and open **ModStage** from the sidebar (or ask Antigravity to call `open_modstage`).
+
+### 2. Claude Code (Plugin Mod)
+
+One line in any terminal (covers the terminal, the desktop app, and VS Code):
 
 ```bash
 claude plugin marketplace add qualixar/modstage && claude plugin install modstage@modstage
 ```
 
-Already installed? Update with `claude plugin marketplace update modstage && claude plugin update modstage@modstage`.
+Or inside a Claude Code session:
 
-You need Claude Code with mods (2.1.287 or newer in the terminal, 2.1.286 or newer in the desktop app's Code tab), Python 3.10 or newer, and at least one of the agent CLIs above, installed and signed in.
-
-In a Claude Code session:
-
-```
+```text
 /plugin marketplace add qualixar/modstage
 /plugin install modstage@modstage
 ```
 
-Or from a terminal (the same install for the terminal, the desktop app and VS Code):
+Already installed? Update with `claude plugin marketplace update modstage && claude plugin update modstage@modstage`. Start a **new** session after installing; a band appears above the message box (**✻ ModStage · Open** — click it or type `/modstage`). Requires Claude Code 2.1.287+ (2.1.286+ in Desktop).
+
+To test from a local clone without installing, run `claude --plugin-dir ./modstage`, or inspect what it registers first with `claude plugin validate ./modstage`.
+
+### 3. Standalone Web UI &amp; Terminal TUI
 
 ```bash
-claude plugin marketplace add qualixar/modstage
-claude plugin install modstage@modstage
+PYTHONPATH=bridge python3 -m modstage.cli ui     # Preact web UI on 127.0.0.1 (one-time token -> HttpOnly cookie)
+PYTHONPATH=bridge python3 -m modstage.cli watch  # stdlib curses TUI (attaches to live ui server or bridge)
 ```
-
-Start a **new** session; one that was already open does not pick up a newly installed plugin. A band appears above the message box: **✻ ModStage · Open**. Click it, or type `/modstage`.
-
-To try it without installing, clone the repo and start Claude Code with `claude --plugin-dir ./modstage`. Before installing any mod you can list exactly which events it handles and what it calls: `claude plugin validate ./modstage`.
 
 ## Use it
 
-**From the panel.** Click an agent, pick a model and a thinking effort or keep the defaults, type the task, press **Start**. It works in your Claude Code session's folder.
+**From the panel (Antigravity, Claude Code, or Web UI).** Click an agent, pick a model and a thinking effort or keep the defaults, type the task, and press **Start**. It works in your active workspace folder.
 
-**From Claude.** Ask in plain words: "hand the tests to Codex and keep going on the API", or "ask Grok to review this diff while you fix the migration". Claude uses these tools:
+**From Antigravity or Claude chat.** Ask in plain words: "hand the tests to Codex and keep going on the API", or "ask Grok to review this diff while you fix the migration". Both hosts expose the same coordination tools:
 
 | Tool | What it does |
 |---|---|
@@ -144,7 +209,7 @@ Claude Code keeps its own subagents inside the session that started them. ModSta
 - Another session's runs do not exist for you: asking about one answers "no run in this session", the same as a run that never existed.
 - `/clear` keeps the secret, so the agents you started stay with you instead of running on with no parent.
 
-`python3 scripts/isolation-gate.py` starts a throwaway bridge with a fake agent and tries each of these attacks (37 checks) before every release.
+`python3 scripts/isolation-gate.py` starts a throwaway bridge with a fake agent and tries each of these attacks (47 checks) before every release.
 
 ## Many agents, one folder
 
@@ -162,26 +227,27 @@ If you run [SuperLocalMemory](https://github.com/qualixar/superlocalmemory), run
 ## How it works
 
 ```
-Claude Code ── mod: panel, tools, guards ──► bridge on 127.0.0.1 (install token + per-session secret)
-                                              ├─ codex app-server
-                                              ├─ muse serve
-                                              ├─ ACP agents: grok, kimi, qwen, opencode, hermes, …
-                                              ├─ agy stream-json
-                                              └─ board per folder: leases, messages, STATE.md
+Claude Code / Antigravity / UI ──► bridge on 127.0.0.1 (install token + per-session secret)
+                                     ├─ codex app-server
+                                     ├─ muse serve
+                                     ├─ cli-stream: claude -p --resume, qodercli -p --resume
+                                     ├─ ACP agents: grok, kimi, qwen, opencode, hermes, …
+                                     ├─ agy stream-json
+                                     └─ board per folder: leases, messages, STATE.md
 ```
 
 A Claude Code mod cannot hold a two-way pipe open to another program, so ModStage runs a small Python bridge (standard library only) that does. The bridge keeps each agent's own protocol session, turns its events into one stream, routes its permission requests to your inbox, and serves it all to the mod over localhost: the install token says the caller is on this machine, and the session's secret says which runs are its own. It starts by itself with your Claude Code session.
 
-While the mod is on, Claude cannot launch any of the seven agent CLIs for a turn through Bash, whatever wraps the command (`env`, `sh -c`, `npx`, `timeout`, `sudo`, `xargs`…), so no agent runs out of sight; `--help`, `--version`, `login`, `models` and other housekeeping commands still work. Claude also cannot read the bridge's token or call its port directly.
+While the mod is on, Claude cannot launch the tracked agent CLIs for a turn through Bash, whatever wraps the command (`env`, `sh -c`, `npx`, `timeout`, `sudo`, `xargs`…), so no agent runs out of sight; `--help`, `--version`, `login`, `status`, `models`, and `--list-models` housekeeping commands still work. Claude also cannot read the bridge's token or call its port directly.
 
 ## What it can reach
 
-Mods are not sandboxed and run with your permissions, so here is the full list:
+Mods and local MCP bridges run with your user permissions, so here is the full list:
 
-- **Reads:** your agent CLIs' output, the folder you give each run, image files you pass to a run, `~/.modstage/`.
-- **Writes:** `~/.modstage/` (token, run logs) and `<folder>/.modstage/` (board, `STATE.md`).
+- **Reads:** your agent CLIs' output, the folder you give each run, image files you pass to a run, `~/.modstage/`, `~/.claude.json` & `~/.claude/settings.json` (for Claude model catalog/defaults), `claude auth status`, `qodercli status`, and (read-only for Antigravity Host Telemetry) `~/.gemini/antigravity/conversation_summaries.db` plus local `transcript.jsonl` files.
+- **Writes:** `~/.modstage/` (token, run logs, `ui.json`), `/tmp/modstage-mcp-*.json` (`0600` temporary MCP config with the run's board token), and `<folder>/.modstage/` (board, `STATE.md`).
 - **Runs:** the agent CLIs you have plugged in, and the bridge.
-- **Network:** `127.0.0.1` only (the bridge, and SuperLocalMemory's daemon if you run it). No telemetry.
+- **Network:** `127.0.0.1` only (the bridge, standalone `modstage-cli ui`, and SuperLocalMemory's daemon if you run it). Zero external telemetry.
 - **Blocks:** Bash commands that launch an agent CLI for a turn, Bash and Read access to the bridge's token and port, and Claude's Edit and Write calls on files an agent has claimed.
 
 Run logs contain what the agents saw and did, including file contents and command output. Treat `~/.modstage/runs/` like your shell history.
@@ -216,9 +282,9 @@ Create `~/.modstage/agents.json`:
 ```bash
 claude plugin validate .
 claude plugin test .                               # the mod: panel, tools, guards
-python3 -m unittest discover -s bridge/tests       # the bridge, incl. the per-agent conformance harness
+PYTHONPATH=bridge python3 -m unittest discover -s bridge/tests  # the bridge, incl. the per-agent conformance harness
 python3 bridge/tests/parity_matrix.py --check      # regenerate docs/PARITY-MATRIX.md from real test runs
-python3 scripts/isolation-gate.py                  # the release gate: 37 cross-session and agent attacks must all fail
+python3 scripts/isolation-gate.py                  # the release gate: 47 cross-session, mcp_app, and web_ui attacks must all fail
 python3 scripts/smoke_real_cli.py codex --approval # one real CLI, tiny prompts (costs tokens)
 ```
 
@@ -226,7 +292,11 @@ The conformance harness drives every adapter through protocol fakes at zero toke
 
 ## FAQ
 
-**Is this a replacement for Claude Code subagents?** No. Claude Code stays the orchestrator; ModStage adds other vendors' agents as subagents you can watch and steer, and shows Claude's own subagents in the same panel.
+**Does watching runs burn my Antigravity or Claude tokens?** No. Antigravity uses zero-token SEP-1865 `app_*` polling (`visibility: ["app"]`) for live UI refreshes and telemetry, and Claude Code reads the local bridge directly. Only the subagents you launch spend tokens on their own turns.
+
+**Do I need npm or pip to install ModStage?** No. The bridge runs on Python 3.10+ standard library only, and the Antigravity UI is pre-bundled in the plugin. Installing takes one command or one agent prompt.
+
+**Is this a replacement for Claude Code or Antigravity subagents?** No. Your host agent stays the orchestrator; ModStage adds other vendors' CLIs as subagents you can watch, steer, and coordinate in the same panel.
 
 **Does it need API keys?** No. It runs the CLIs you already have signed in, on your own subscriptions.
 
@@ -236,10 +306,22 @@ The conformance harness drives every adapter through protocol fakes at zero toke
 
 **Does it work in the terminal or only the desktop app?** Both. The install is the same everywhere mods run, including VS Code; the panel's tests draw it on the terminal and desktop surfaces.
 
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Three-surface architecture, hierarchical `Workspace → Session` scoping, canonical token math, and security boundaries.
+- [docs/COORDINATION.md](docs/COORDINATION.md) — Cross-CLI folder board, file lease fencing, and optional SuperLocalMemory mesh sync.
+- [docs/PARITY-MATRIX.md](docs/PARITY-MATRIX.md) — Per-agent capability and conformance matrix generated from tests.
+- [SECURITY.md](SECURITY.md) — Threat model, per-session secrets, and honest limits.
+- [CHANGELOG.md](CHANGELOG.md) — Release history.
+
 ## Credits
 
 Ideas for observing Claude subagents, the needs-you inbox and stuck detection come from [claude-flightdeck](https://github.com/scasella/claude-flightdeck), [ringside](https://github.com/ChiFungHillmanChan/ringside) and [claude-code-mods](https://github.com/hamzafer/claude-code-mods); ACP client behaviour follows [acpx](https://github.com/openclaw/acpx); lease fencing follows [mesh](https://github.com/yesitsfebreeze/mesh) and [coord](https://github.com/DmarshalTU/coord). All MIT. No code was copied from them; the implementation here is our own.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Built by [Varun Pratap Bhardwaj](https://github.com/qualixar) at Qualixar, as part of its AI Reliability Engineering work.
+MIT License · **Copyright (c) 2026 Varun Pratap Bhardwaj ([Qualixar](https://github.com/qualixar))** · See [LICENSE](LICENSE).
+
+<p align="center">
+  <sub><b>Qualixar ModStage</b> · Built with AI Reliability Engineering by Varun Pratap Bhardwaj · <a href="https://github.com/qualixar/modstage/stargazers">Star on GitHub</a></sub>
+</p>

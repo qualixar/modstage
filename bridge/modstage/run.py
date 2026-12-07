@@ -29,7 +29,8 @@ Answer = Callable[[str], None]
 
 class Run:
     def __init__(self, spec: dict, prompt: str, cwd: str, model: str | None, label: str | None,
-                 autonomy: str = "ask", owns: list[str] | None = None, owner: str = "", effort: str = ""):
+                 autonomy: str = "ask", owns: list[str] | None = None, owner: str = "", effort: str = "",
+                 host_session_id: str = ""):
         self.id = uuid.uuid4().hex[:8]
         self.engine = spec["id"]
         self.spec = spec
@@ -43,6 +44,8 @@ class Run:
         self.owns = list(owns or [])
         # the Claude Code session that started this run: its panel, band and tools see it, others do not
         self.owner = owner or ""
+        # optional Antigravity host conversation id for hierarchical Workspace -> Session scoping
+        self.host_session_id = str(host_session_id or "").strip()[:120]
         # set when the CLI refused an action it could not ask about (headless agy); cleared on the next turn
         self.blocked = ""
         # messages sent while a turn runs that the CLI holds until it ends (agents that cannot steer)
@@ -193,7 +196,12 @@ class Run:
         if not item or not answer:
             return False
         verb = {"allow": "allowed", "allow_session": "allowed for this session"}.get(choice, "denied")
-        who = {"claude": "decided by the user in Claude chat", "panel": "decided by the user in the panel"}.get(by, "")
+        who = {
+            "claude": "decided by the user in Claude chat",
+            "panel": "decided by the user in the panel",
+            "user": "decided by the user",
+            "antigravity": "decided by the user in Antigravity",
+        }.get(by, "")
         self.add("approval", f"{verb}: {item['title']}", "; ".join(x for x in (who, why) if x) or None)
         try:
             answer(choice if choice in ("allow", "allow_session") else "deny")
@@ -243,6 +251,7 @@ class Run:
                 "id": self.id, "engine": self.engine, "name": self.spec.get("name", self.engine),
                 "color": self.spec.get("color"), "steer": self.spec.get("steer", "queue"),
                 "model": self.model, "effort": self.effort, "label": self.label, "cwd": self.cwd,
+                "host_session_id": self.host_session_id,
                 "status": self.status, "activity": self.activity, "autonomy": self.autonomy,
                 "started_at": self.started_at, "elapsed_s": round(end - self.started_at, 1),
                 "quiet_s": quiet, "stuck": quiet >= STUCK_AFTER_S,

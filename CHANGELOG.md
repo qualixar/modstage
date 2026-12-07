@@ -2,6 +2,20 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.1.0 - 2026-12-07
+
+### Added
+
+- **Google Antigravity Plugin + SEP-1865 MCP App** (`antigravity/` + `bridge/modstage/mcp_app.py`): docks natively in Antigravity's Side Pane (`aux_pane`) and Sidebar (`global`) with zero-token `app_*` live polling, per-workspace/per-conversation (`host_session_id`) hierarchical scoping, UI nonce verification (`ms-nonce`), and child-CLI + host telemetry.
+- **Claude Code & Qoder CLI Print-Stream Adapter** (`bridge/modstage/cli_stream.py`): runs `claude -p --output-format stream-json --verbose` and `qodercli -p --output-format stream-json` with `--resume`, `0600` `--strict-mcp-config`, dynamic model/auth discovery, and canonical token accounting.
+- **Standalone CLI Surfaces**: `modstage-cli ui` (localhost browser panel with one-time launch token exchanged for an `HttpOnly; SameSite=Strict` cookie) and `modstage-cli watch` (stdlib `curses` TUI that attaches to a running `ui` via `0600 ~/.modstage/ui.json`, with `--once` snapshot mode).
+
+### Changed & Fixed
+
+- **Canonical Inclusive Token Accounting**: `acp.py` and `stream_json.py` (`agy`) now normalize `input` to include cached tokens (`fresh + cache_read`), matching `codex.py`, `muse.py`, and `cli_stream.py`.
+- **Registry Probe Caching**: `/agents` (`registry.doctor()`) is cached for 30 s with lock-protected recomputation and invalidated on `POST /agents/refresh`.
+- **Guard & Claude Mod Isolation**: `hooks/guard.ts` blocks `qodercli`, `modstage-cli ui`, and `modstage.web_ui`, while allowing read-only `status` and `--list-models`; `hooks/register.tsx` activates nested-run dormancy when `MODSTAGE_RUN_TOKEN` is set and avoids `claude` engine-id collisions.
+
 ## 0.0.20 - 2026-10-20
 
 ### Added

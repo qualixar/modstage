@@ -2,7 +2,7 @@
 // light panel. The bridge sends a run's own colour (bridge/modstage/registry.py keeps the same values); these are the
 // fallback for a run that carries none and for the Claude subagent tab.
 export const ENGINE: Record<string, string> = {
-  claude: '#E8775A', // coral
+  claude: '#F28B6E', // coral
   codex: '#4C9BFF', // blue
   muse: '#A77BFF', // violet
   grok: '#F5B93A', // amber
@@ -11,6 +11,7 @@ export const ENGINE: Record<string, string> = {
   qwen: '#6FCF5B', // green
   opencode: '#8E9AAF', // slate
   hermes: '#E4572E', // vermilion
+  qoder: '#D4E157', // lime-gold
 }
 
 export const ACCENT = '#D97757' // ModStage's own coral, used for the wordmark and primary actions

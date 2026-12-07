@@ -196,7 +196,7 @@ class HttpTest(unittest.TestCase):
         run = make_run("codex")
         run.owner = server.owner_of(self.scope("sess-A")["X-ModStage-Session"])
         try:
-            self.assertEqual(self.req("GET", "/health")[1], {"ok": True})
+            self.assertEqual(self.req("GET", "/health")[1], {"ok": True, "service": "modstage"})
             listing = self.req("GET", "/runs", headers=self.scope("sess-B"))[1]
             self.assertEqual(listing, {"runs": []})
             self.assertEqual(self.req("GET", "/board", headers=self.scope("sess-B"))[0], 404)  # no board dump route

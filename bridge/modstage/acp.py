@@ -305,7 +305,8 @@ class AcpAdapter:
         elif kind == "response_completed":
             # Grok: usage per model call. Count it live; the turn total replaces it at the end.
             usage = update.get("usage") or {}
-            run.add_usage(input=usage.get("input_tokens"), cached=usage.get("cache_read_input_tokens"),
+            run.add_usage(input=(usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0),
+                          cached=usage.get("cache_read_input_tokens"),
                           output=usage.get("output_tokens"), reasoning=usage.get("reasoning_tokens"))
             run.set_usage(context_used=(usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
                           + (usage.get("output_tokens") or 0))

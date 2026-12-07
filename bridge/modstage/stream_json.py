@@ -176,9 +176,13 @@ class StreamJsonAdapter:
             elif kind not in ("tool", "agent_response") and state == "ACTIVE":
                 run.set(activity="working")
             if usage:
-                run.add_usage(input=usage.get("input_tokens"), cached=usage.get("cache_read_tokens"),
-                              output=usage.get("output_tokens"), reasoning=usage.get("thinking_tokens"))
-                run.set_usage(context_used=(usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0))
+                fresh = int(usage.get("input_tokens") or 0)
+                cached = int(usage.get("cache_read_tokens") or 0)
+                total_in = fresh + cached
+                out_tok = int(usage.get("output_tokens") or 0)
+                run.add_usage(input=total_in, cached=cached,
+                              output=out_tok, reasoning=usage.get("thinking_tokens"))
+                run.set_usage(context_used=total_in + out_tok)
             if kind == "agent_response":
                 delta = step.get("text_delta") or ""
                 if delta:

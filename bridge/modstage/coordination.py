@@ -41,9 +41,10 @@ SANDBOXED_SHELL = {"codex"}
 
 def brief(run) -> str:
     from .claims import BOARD
+    host_name = "ModStage" if getattr(run, "host_session_id", "") else "Claude Code"
     lines = [
-        f"You are running as a subagent of Claude Code (run {run.id}, {run.spec.get('name', run.engine)}).",
-        "Claude Code or the user may send you new instructions while you work: follow the newest one.",
+        f"You are running as a subagent of {host_name} (run {run.id}, {run.spec.get('name', run.engine)}).",
+        f"{host_name} or the user may send you new instructions while you work: follow the newest one.",
         "Other agents may be working in this same folder at the same time.",
     ]
     if run.owns:

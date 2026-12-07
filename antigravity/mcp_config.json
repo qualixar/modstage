@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "modstage": {
+      "command": "bash",
+      "args": ["${PLUGIN_ROOT}/bin/modstage-mcp-app"]
+    }
+  }
+}

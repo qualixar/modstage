@@ -88,7 +88,7 @@ export const CLAUDE_AGENT: StageAgent = {
   installed: true, version: 'subagent', command: 'built in', note: '', takes_model: true,
   default_model: 'inherits this session\'s model',
   models: [{ id: 'haiku', label: 'Haiku' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' },
-           { id: 'claude-fable-5-1', label: 'Fable' }],
+           { id: 'claude-fable-5-2', label: 'Fable' }],
 }
 const ago = (t: number) => {
   const s = Math.max(0, Math.round(Date.now() / 1000 - t))

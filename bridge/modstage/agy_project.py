@@ -8,7 +8,7 @@ agy has no per-process grant flag (ANTIGRAVITY_PERM_GRANTS, --mode auto and --mo
 were tried; none let read_url through). Its project scope does: a project file in
 ~/.gemini/config/projects/<id>.json carries its own allow/ask lists, and `agy --project <id>`
 applies them. So each ask run gets a ModStage-owned project for its folder, removed when the run
-ends. Varun's own settings.json and shared config.json are never touched.
+ends. The user's own settings.json and shared config.json are never touched.
 
 Rules (precedence in agy is deny > ask > allow, and "ask" means refused when headless):
   allow  read_url(*)            reading web pages (search_web needs no grant)

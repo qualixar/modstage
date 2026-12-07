@@ -1,0 +1,195 @@
+import type { JSX } from 'preact';
+import type { PendingApproval, RunSummary, StatePayload, TabId } from '../types';
+import { LogoMark } from '../utils';
+
+interface TopBarProps {
+  tab: TabId;
+  onTab: (t: TabId) => void;
+  workspaceFilter: string;
+  onWorkspaceChange: (ws: string) => void;
+  sessionId: string;
+  onSessionChange: (sid: string) => void;
+  workspaces: string[];
+  state: StatePayload;
+  scopedRuns: RunSummary[];
+  scopedInbox: PendingApproval[];
+  error: string;
+  ageS: number;
+  restarting?: boolean;
+  onRestartBridge?: () => void;
+  statsHidden?: boolean;
+  onToggleStats?: () => void;
+}
+
+export function TopBar({
+  tab,
+  onTab,
+  workspaceFilter,
+  onWorkspaceChange,
+  sessionId,
+  onSessionChange,
+  workspaces,
+  state,
+  scopedRuns,
+  scopedInbox,
+  error,
+  ageS,
+  restarting = false,
+  onRestartBridge,
+  statsHidden = false,
+  onToggleStats,
+}: TopBarProps): JSX.Element {
+  const working = scopedRuns.filter((r) => r.status === 'running' || r.status === 'starting').length;
+  const needsYou = scopedInbox.length;
+  const finished = scopedRuns.filter((r) => r.status === 'idle' || r.status === 'done').length;
+  const knownCosts = scopedRuns.map((r) => r.usage?.cost_usd).filter((c): c is number => c != null);
+  const scopeCost = knownCosts.length ? knownCosts.reduce((a, b) => a + b, 0) : null;
+  const costComplete = scopedRuns.length > 0 && knownCosts.length === scopedRuns.length;
+
+  const hs = state.telemetry?.host_session;
+  const recentSessions = hs?.recent_sessions || [];
+  const wsRunCount = state.telemetry?.scope?.workspace_run_count ?? scopedRuns.length;
+  const boardAgentsCount = state.board?.agents?.length || 0;
+
+  return (
+    <>
+      <div class="card topbar">
+        <div class="topbar-row">
+          <div class="brand">
+            <LogoMark />
+            <span>ModStage</span>
+            <span class={`pill ${error ? 'bad' : needsYou ? 'warn' : ''}`}>
+              <span class="live-dot" aria-hidden="true" />
+              {error ? 'bridge error' : `${working ? `${working} working` : 'live'} · ${scopedRuns.length} runs · ${ageS}s`}
+            </span>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="ModStage views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'stage'}
+              class={`tab ${tab === 'stage' ? 'active' : ''}`}
+              data-tab="stage"
+              onClick={() => onTab('stage')}
+            >
+              Stage
+              {(working > 0 || needsYou > 0) && (
+                <span class="tab-badge">{needsYou > 0 ? `!${needsYou}` : working}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'board'}
+              class={`tab ${tab === 'board' ? 'active' : ''}`}
+              data-tab="board"
+              onClick={() => onTab('board')}
+            >
+              Board
+              {boardAgentsCount > 0 && <span class="tab-badge">{boardAgentsCount}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'telemetry'}
+              class={`tab ${tab === 'telemetry' ? 'active' : ''}`}
+              data-tab="telemetry"
+              onClick={() => onTab('telemetry')}
+            >
+              Telemetry
+            </button>
+          </div>
+        </div>
+
+        <div class="scope-bar">
+          <span class="muted" style="font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:10px">Scope</span>
+          <select
+            id="wsSel"
+            class="scope-sel"
+            aria-label="Workspace scope"
+            title="Filter by workspace folder"
+            value={workspaceFilter}
+            onChange={(e) => onWorkspaceChange((e.target as HTMLSelectElement).value)}
+          >
+            <option value="">All workspaces ({workspaces.length})</option>
+            {workspaces.map((w) => (
+              <option key={w} value={w}>
+                {w.split('/').pop() || w}
+              </option>
+            ))}
+          </select>
+
+          <span class="scope-sep" aria-hidden="true">›</span>
+
+          <select
+            id="sessionSel"
+            class="scope-sel"
+            aria-label="Session scope"
+            title="Filter by Antigravity host session"
+            value={sessionId}
+            onChange={(e) => onSessionChange((e.target as HTMLSelectElement).value)}
+          >
+            <option value="">
+              Auto · latest active{hs?.available && hs.short_id ? ` (${hs.short_id})` : ''}
+            </option>
+            <option value="__all__">All sessions in folder ({wsRunCount} runs)</option>
+            {recentSessions.map((rs) => {
+              const title = rs.title.length > 30 ? `${rs.title.slice(0, 30)}…` : rs.title;
+              const childLabel = rs.child_runs ? ` · ${rs.child_runs}r` : '';
+              return (
+                <option key={rs.id} value={rs.id}>
+                  {title} ({rs.short_id}){childLabel}
+                </option>
+              );
+            })}
+          </select>
+
+          {onToggleStats && (
+            <button
+              type="button"
+              class="btn sm"
+              id="toggleStatsBtn"
+              style="margin-left:auto"
+              onClick={onToggleStats}
+            >
+              {statsHidden ? 'Show KPIs' : 'Hide KPIs'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div class="ev error" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span>{error}</span>
+          {onRestartBridge && (
+            <button type="button" class="btn sm" disabled={restarting} onClick={onRestartBridge}>
+              {restarting ? 'Restarting…' : 'Restart bridge'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!statsHidden && (
+        <div class="stats">
+          <div class="stat st-work">
+            <div class="k"><span class="dot" style="background:var(--run)" />WORKING</div>
+            <div class="v">{working}</div>
+          </div>
+          <div class="stat st-need">
+            <div class="k"><span class="dot" style="background:var(--warn)" />NEEDS YOU</div>
+            <div class="v">{needsYou}</div>
+          </div>
+          <div class="stat st-done">
+            <div class="k"><span class="dot" style="background:var(--ok)" />FINISHED</div>
+            <div class="v">{finished}</div>
+          </div>
+          <div class="stat st-cost">
+            <div class="k"><span class="dot" style="background:var(--teal)" />SPEND</div>
+            <div class="v">{scopeCost != null ? `$${scopeCost.toFixed(3)}${costComplete ? '' : '+'}` : 'n/a'}</div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

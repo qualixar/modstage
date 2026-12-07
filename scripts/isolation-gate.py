@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -122,7 +123,7 @@ class Gate:
                          ("decide", {"approval_id": pend[0]["id"] if pend else "x", "choice": "allow"}), ("close", {})):
             self.check(f"B: POST {op} on A's run -> 404", self.req("POST", f"/runs/{a}/{op}", body, B)[0] == 404)
         self.check("run summaries carry no owner", "owner" not in json.dumps(self.get(f"/runs/{a}", A)[1]))
-        self.check("/health says nothing about runs", self.get("/health")[1] == {"ok": True})
+        self.check("/health says nothing about runs", self.get("/health")[1] == {"ok": True, "service": "modstage"})
 
         # --- an agent that read the install token from disk (it runs as the user) ---
         stolen = self.tok()
@@ -178,6 +179,90 @@ class Gate:
         self.check("file claims are still shared across sessions (lease safety)",
                    bool(body.get("granted")) and not body2.get("granted") and bool(body2.get("denied")))
         self.check("A's own decide went through", A_decide[0] == 200, A_decide)
+
+        # --- mcp_app UI nonce & per-conversation run allowlist ---
+        sys.path.insert(0, str(BRIDGE_DIR))
+        from modstage import antigravity_telemetry, mcp_app  # noqa: E402
+        old_home, old_url = mcp_app.HOME, mcp_app.URL
+        mcp_app.HOME = self.home
+        mcp_app.URL = f"http://127.0.0.1:{self.port}"
+        pool = mcp_app.SessionPool(base_url=mcp_app.URL)
+        mcp_app.POOL = pool
+        orig_active = antigravity_telemetry.active_conversation_id
+        try:
+            antigravity_telemetry.active_conversation_id = lambda _ws="": "conv-A"
+            r_a = mcp_app.handle_tool("stage_start", {"engine": "fake", "prompt": "mcp A", "cwd": str(self.ws_a)})
+            rid_a = r_a["structuredContent"]["id"]
+            dec_no_nonce = mcp_app.handle_tool("app_decide", {"run_id": rid_a, "approval_id": "x", "choice": "allow"})
+            self.check("mcp_app: app_decide without UI nonce is refused", bool(dec_no_nonce.get("isError")))
+
+            antigravity_telemetry.active_conversation_id = lambda _ws="": "conv-B"
+            for op, args in [
+                ("stage_status", {"run_id": rid_a, "cwd": str(self.ws_a)}),
+                ("stage_send", {"run_id": rid_a, "text": "hijack", "cwd": str(self.ws_a)}),
+                ("stage_interrupt", {"run_id": rid_a, "cwd": str(self.ws_a)}),
+                ("stage_close", {"run_id": rid_a, "cwd": str(self.ws_a)}),
+                ("stage_wait", {"run_id": rid_a, "timeout_s": 1, "cwd": str(self.ws_a)}),
+            ]:
+                blocked = mcp_app.handle_tool(op, args)
+                self.check(f"mcp_app: conv-B cannot {op} on conv-A run", bool(blocked.get("isError")))
+        finally:
+            antigravity_telemetry.active_conversation_id = orig_active
+            mcp_app.HOME, mcp_app.URL = old_home, old_url
+
+        # --- web_ui auth, Host-header, and MODSTAGE_RUN_TOKEN checks ---
+        from modstage import cli, web_ui  # noqa: E402
+        ui_srv: list = []
+        ui_port: list[int] = []
+        ready_ev = threading.Event()
+
+        def _on_ready(srv, port, _boot):
+            ui_srv.append(srv)
+            ui_port.append(port)
+            ready_ev.set()
+
+        old_env_home = os.environ.get("MODSTAGE_HOME")
+        os.environ["MODSTAGE_HOME"] = str(self.home)
+        ui_thread = threading.Thread(
+            target=web_ui.serve_ui,
+            kwargs={"cwd": str(self.ws_a), "port": 0, "open_browser": False, "_ready": _on_ready},
+            daemon=True,
+        )
+        ui_thread.start()
+        ready_ev.wait(timeout=5.0)
+        try:
+            self.check("web_ui: server started on loopback", bool(ui_port))
+            if ui_port:
+                wport = ui_port[0]
+                for path, hdrs, label, want_code in [
+                    ("/", {}, "web_ui: unauthenticated GET / -> 401", 401),
+                    ("/api/state", {"Host": "evil.example"}, "web_ui: foreign Host header -> 403", 403),
+                ]:
+                    req = urllib.request.Request(f"http://127.0.0.1:{wport}{path}", headers=hdrs)
+                    try:
+                        with urllib.request.urlopen(req, timeout=3) as resp:
+                            got = resp.status
+                    except urllib.error.HTTPError as exc:
+                        got = exc.code
+                    self.check(label, got == want_code, got)
+            old_rt = os.environ.get("MODSTAGE_RUN_TOKEN")
+            os.environ["MODSTAGE_RUN_TOKEN"] = "fake-run-token"
+            try:
+                rc = cli.main(["ui", "--port", "0"])
+                self.check("web_ui: cli ui refuses when MODSTAGE_RUN_TOKEN is set", rc != 0, rc)
+            finally:
+                if old_rt is None:
+                    os.environ.pop("MODSTAGE_RUN_TOKEN", None)
+                else:
+                    os.environ["MODSTAGE_RUN_TOKEN"] = old_rt
+        finally:
+            if ui_srv:
+                ui_srv[0].shutdown()
+            ui_thread.join(timeout=3.0)
+            if old_env_home is None:
+                os.environ.pop("MODSTAGE_HOME", None)
+            else:
+                os.environ["MODSTAGE_HOME"] = old_env_home
 
 
 if __name__ == "__main__":

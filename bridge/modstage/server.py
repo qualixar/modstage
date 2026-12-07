@@ -41,6 +41,9 @@ def _adapter(run: Run):
     if protocol == "stream-json":
         from .stream_json import StreamJsonAdapter
         return StreamJsonAdapter(run)
+    if protocol == "cli-stream":
+        from .cli_stream import CliStreamAdapter
+        return CliStreamAdapter(run)
     from .acp import AcpAdapter
     return AcpAdapter(run)
 
@@ -77,7 +80,7 @@ def start_run(body: dict, owner: str) -> Run:
     effort = str(body.get("effort") or "").strip()
     registry.check_effort(engine, body.get("model"), effort)
     run = Run(spec, prompt, cwd, body.get("model"), body.get("label"), body.get("autonomy", "ask"), owns,
-              owner=owner, effort=effort)
+              owner=owner, effort=effort, host_session_id=str(body.get("host_session_id") or ""))
     run.start_images = images_from(body)
     RUNS[run.id] = run
     BOARD.register(run)
@@ -91,12 +94,24 @@ def start_run(body: dict, owner: str) -> Run:
 def _boot(run: Run) -> None:
     """Start the run's agent process in the background; failures land in the run's own log."""
     def boot():
+        if getattr(run, "closed", False) or run.id not in RUNS:
+            return
         try:
-            run.adapter = _adapter(run)
-            run.adapter.start()
+            ad = _adapter(run)
+            if getattr(run, "closed", False) or run.id not in RUNS:
+                return
+            run.adapter = ad
+            ad.start()
+            if getattr(run, "closed", False) or run.id not in RUNS:
+                try:
+                    ad.close()
+                except Exception:
+                    pass
+                run.adapter = None
         except Exception as exc:  # shown in the panel and returned by status
-            run.add("error", f"could not start {run.spec.get('name', run.engine)}: {exc}")
-            run.set(status="error", error=str(exc), activity="failed to start")
+            if not getattr(run, "closed", False):
+                run.add("error", f"could not start {run.spec.get('name', run.engine)}: {exc}")
+                run.set(status="error", error=str(exc), activity="failed to start")
 
     threading.Thread(target=boot, daemon=True).start()
 
@@ -110,6 +125,8 @@ def _ended(run: Run) -> bool:
     if run.status in ENDED:
         return True
     adapter = run.adapter
+    if getattr(adapter, "reusable_between_turns", False) and not getattr(adapter, "closed", False):
+        return False
     proc = getattr(adapter, "proc", None) or getattr(getattr(adapter, "rpc", None), "proc", None)
     return proc is not None and proc.poll() is not None
 
@@ -229,6 +246,7 @@ def decide(run: Run, body: dict, owner: str | None = None) -> tuple[int, dict]:
 
 def close_run(run: Run) -> None:
     """End the agent and forget the run: its tab goes away and its claims are released."""
+    run.closed = True
     adapter, run.adapter = run.adapter, None  # its exit callback now sees it is no longer the run's
     if adapter is not None:
         try:
@@ -335,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self):
         url = urlparse(self.path)
         if url.path == "/health":
-            return self._reply(200, {"ok": True})  # unauthenticated: says nothing about anyone's runs
+            return self._reply(200, {"ok": True, "service": "modstage"})  # unauthenticated: says nothing about anyone's runs
         if not self._authorised():
             return
         query = parse_qs(url.query)
@@ -398,6 +416,7 @@ class Handler(BaseHTTPRequestHandler):
                 key = register_session(str(body.get("session") or ""))
                 return self._reply(200, {"key": key, "peer": peer_id(owner_of(key))})
             if parts == ["agents", "refresh"]:
+                registry.invalidate_doctor_cache()
                 registry.refresh_models(force=True)
                 return self._reply(200, {"ok": "asking each agent CLI for its models again"})
             owner = self._owner()  # everything below is one session's own

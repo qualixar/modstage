@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+dest="${1:-$HOME/.gemini/config/plugins/modstage}"
+
+# M5: Refuse symlinked $dest, symlinked $dest/bridge, or a destination inside the repo
+if [ -L "$dest" ] || [ -L "$dest/bridge" ]; then
+  echo "Refusing to install over a symlinked destination ($dest)" >&2
+  exit 1
+fi
+dest_real="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$dest")"
+repo_real="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$repo_root")"
+case "$dest_real/" in
+  "$repo_real/"*)
+    echo "Refusing to install inside the source repository ($dest_real)" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "$dest/bin" "$dest/assets" "$dest/bridge"
+cp "$repo_root/antigravity/plugin.json" "$dest/plugin.json"
+cp "$repo_root/antigravity/mcp_config.json" "$dest/mcp_config.json"
+cp "$repo_root/antigravity/panel.html" "$dest/panel.html"
+cp "$repo_root/antigravity/bin/modstage-mcp-app" "$dest/bin/modstage-mcp-app"
+chmod +x "$dest/bin/modstage-mcp-app"
+if [ -d "$repo_root/antigravity/assets" ]; then
+  cp -R "$repo_root/antigravity/assets/." "$dest/assets/"
+fi
+rm -rf "$dest/bridge/modstage"
+cp -R "$repo_root/bridge/modstage" "$dest/bridge/modstage"
+if [ -f "$repo_root/bridge/modstage-cli" ]; then
+  cp "$repo_root/bridge/modstage-cli" "$dest/bridge/modstage-cli"
+  chmod +x "$dest/bridge/modstage-cli"
+fi
+find "$dest/bridge" -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
+echo "Installed standalone ModStage Antigravity plugin to $dest"
