@@ -164,7 +164,7 @@ export function TelemetryTab({
                   {(hs.per_model || []).length > 0 && (
                     <div style="display:flex;flex-direction:column;gap:3px;margin-bottom:8px">
                       {(hs.per_model || []).map((hm) => {
-                        const isActiveModel = hm.active !== false;
+                        const isActiveModel = hm.active === true;
                         const mPct = hm.current_context_pct != null ? Math.min(100, Math.round(hm.current_context_pct)) : null;
                         const lastPct = hm.last_context_pct != null ? Math.min(100, Math.round(hm.last_context_pct)) : null;
                         const mCol = mPct == null ? 'var(--muted)' : mPct >= 80 ? 'var(--bad)' : mPct >= 55 ? 'var(--warn)' : 'var(--teal)';

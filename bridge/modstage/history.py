@@ -75,6 +75,7 @@ def _connect(base_dir: Path) -> sqlite3.Connection:
             con.execute("ALTER TABLE runs_history ADD COLUMN bridge_boot_id TEXT NOT NULL DEFAULT ''")
         if "owner_surface" not in cols:
             con.execute("ALTER TABLE runs_history ADD COLUMN owner_surface TEXT NOT NULL DEFAULT 'claude'")
+            con.execute("UPDATE runs_history SET owner_surface = 'antigravity' WHERE COALESCE(host_session_id, '') != ''")
         con.execute(
             "CREATE INDEX IF NOT EXISTS idx_runs_history_updated ON runs_history(updated_at DESC)"
         )
