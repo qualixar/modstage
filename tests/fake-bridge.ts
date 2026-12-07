@@ -45,7 +45,7 @@ export function fakeBridge(on: any, b: Bridge) {
       return reply(200, { pending: own.flatMap((r: any) => r.pending) })
     }
     if (parts[0] === 'claude') {
-      if (b.down) throw new Error('fetch failed: ECONNREFUSED')
+      if (b.down) return { deny: 'fetch failed: ECONNREFUSED' }   // what the engine reports when nothing listens
       const body = JSON.parse(e.init?.body ?? '{}')
       b.claude = [...(b.claude ?? []), { op: parts[1], ...body, session: who }]
       if (parts[1] === 'edit_check') return reply(200, { held: (b.held ?? []).filter((h: any) => body.path.endsWith(h.path)) })

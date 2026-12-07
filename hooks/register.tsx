@@ -66,6 +66,35 @@ async function setup($: any): Promise<void> {
 const OPEN = new Set(['/agents', '/agents/refresh', '/coordination', '/sessions'])
 let registering: Promise<string> | null = null
 
+/** The bridge refused the connection: it is not running, and the request was never sent. */
+function refused(err: unknown): boolean {
+  return /ECONNREFUSED|Unable to connect/i.test(String((err as Error)?.message ?? err))
+}
+
+// One restart attempt at a time and at most one per REVIVE_MS, so a bridge that will not start costs the
+// panel's poll and the edit guard one launcher run, not one per call.
+const REVIVE_MS = 30_000
+let lastRevive = -Infinity
+let reviving: Promise<boolean> | null = null
+
+/** Start the bridge again after it died mid-session; true when the launcher says it is answering. */
+async function revive($: any): Promise<boolean> {
+  if (reviving) return reviving
+  if (Date.now() - lastRevive < REVIVE_MS) return false
+  lastRevive = Date.now()
+  reviving = (async () => {
+    try {
+      await ensureBridge($)
+      return true
+    } catch {
+      return false
+    } finally {
+      reviving = null
+    }
+  })()
+  return reviving
+}
+
 async function rawCall($: any, method: string, path: string, body: Json | undefined, key: string): Promise<Json> {
   await setup($)
   if (!env.token) env.token = (await $.fs.read(`${env.dataDir}/token`)).trim()
@@ -74,11 +103,21 @@ async function rawCall($: any, method: string, path: string, body: Json | undefi
   // Failures before this line mean nothing was sent. From here a lost connection leaves the outcome unknown
   // (the bridge may have applied the request and only the reply was lost), and so does a 5xx; a 4xx is the
   // bridge saying it did not do it. `ambiguous` carries that to callers that must not guess (stage_decide).
+  const send = () => $.http.fetch(`${BRIDGE}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined })
   let reply: any
   try {
-    reply = await $.http.fetch(`${BRIDGE}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined })
+    reply = await send()
   } catch (err) {
-    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { ambiguous: true })
+    // Refused means nothing reached the bridge (it died: sleep, a reboot, a crash), so a retry cannot apply a
+    // request twice. Start it again once and resend; any other failure keeps its unknown outcome.
+    if (!refused(err) || !(await revive($))) {
+      throw Object.assign(err instanceof Error ? err : new Error(String(err)), { ambiguous: !refused(err) })
+    }
+    try {
+      reply = await send()
+    } catch (again) {
+      throw Object.assign(again instanceof Error ? again : new Error(String(again)), { ambiguous: !refused(again) })
+    }
   }
   let data: Json = {}
   try {
@@ -122,7 +161,7 @@ async function call($: any, method: string, path: string, body?: Json): Promise<
 
 async function ensureBridge($: any): Promise<void> {
   await setup($)
-  const ran = await $.process.run({ argv: [`${env.root}/bridge/bridge.sh`] })
+  const ran = await $.process.run([`${env.root}/bridge/bridge.sh`])
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || 'bridge did not start')
 }
 
