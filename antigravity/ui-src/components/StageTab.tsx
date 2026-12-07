@@ -7,6 +7,7 @@ import { LiveStream } from './LiveStream';
 interface StageTabProps {
   state: StatePayload;
   scopedRuns: RunSummary[];
+  hostSubagents: RunSummary[];
   scopedInbox: PendingApproval[];
   selectedRunId: string;
   onSelectRun: (runId: string) => void;
@@ -44,6 +45,7 @@ function getEffortsFor(spec: AgentInfo | undefined, modelId: string): { efforts:
 export function StageTab({
   state,
   scopedRuns,
+  hostSubagents,
   scopedInbox,
   selectedRunId,
   onSelectRun,
@@ -65,6 +67,7 @@ export function StageTab({
   const [launcherOpen, setLauncherOpen] = useState<boolean>(true);
   const [userToggledLauncher, setUserToggledLauncher] = useState<boolean>(false);
   const [runsOpen, setRunsOpen] = useState<boolean>(true);
+  const [subsOpen, setSubsOpen] = useState<boolean>(true);
   const [detailsOpen, setDetailsOpen] = useState<boolean>(true);
   const [pickedAgent, setPickedAgent] = useState<string>('');
   const [model, setModel] = useState<string>('');
@@ -93,7 +96,11 @@ export function StageTab({
 
   const selRun =
     scopedRuns.find((r) => r.id === selectedRunId) ||
-    (state.detail?.run && scopedRuns.some((r) => r.id === state.detail!.run.id) ? state.detail.run : undefined);
+    hostSubagents.find((r) => r.id === selectedRunId) ||
+    (state.detail?.run &&
+    (scopedRuns.some((r) => r.id === state.detail!.run.id) || hostSubagents.some((r) => r.id === state.detail!.run.id))
+      ? state.detail.run
+      : undefined);
 
   const handlePickAgent = (id: string) => {
     if (pickedAgent === id) {
@@ -393,13 +400,62 @@ export function StageTab({
         wsRunCount > 0 && sessionId !== '__all__' && (
           <div class="ev" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="muted">
-              No runs in this Antigravity session yet ({wsRunCount} in {state.telemetry?.scope?.label || 'folder'}).
+              No CLI runs in this session yet ({wsRunCount} in other sessions under {state.telemetry?.scope?.label || 'folder'}).
             </span>
             <button type="button" class="btn sm" onClick={onShowAllSessionRuns}>
               Show all {wsRunCount} runs in {state.telemetry?.scope?.label || 'folder'}
             </button>
           </div>
         )
+      )}
+
+      {hostSubagents.length > 0 && (
+        <div class="card" style="padding:8px 10px">
+          <div class="section-head" style={`margin-bottom:${subsOpen ? '6px' : '0'}`}>
+            <div class="section-title" style="font-size:12px">
+              Antigravity Subagents ({hostSubagents.length})
+              <span class="section-sub mono">
+                · {hostSubagents.filter((s) => s.status === 'running').length} working ·{' '}
+                {hostSubagents.filter((s) => s.status === 'idle' || s.status === 'done').length} finished
+              </span>
+            </div>
+            <button
+              type="button"
+              class="btn sm"
+              id="toggleSubsBtn"
+              onClick={() => setSubsOpen((v) => !v)}
+            >
+              {subsOpen ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          {subsOpen && (
+            <div class="runs-strip" id="subagentsStrip">
+              {hostSubagents.map((s) => {
+                const isRun = s.status === 'running' || s.status === 'starting';
+                const glyph = isRun ? '●' : s.status === 'error' ? '×' : '✓';
+                return (
+                  <div
+                    key={s.id}
+                    class={`run-chip ${s.id === selectedRunId ? 'active' : ''}`}
+                    style={`border-left-color:${safeHex(s.color)}`}
+                  >
+                    <button
+                      type="button"
+                      style="display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0"
+                      data-selrun={s.id}
+                      onClick={() => onSelectRun(s.id)}
+                    >
+                      <span class={isRun ? 'pulse' : ''} style={`color:${safeHex(s.color)}`}>{glyph}</span>
+                      <span>{s.name || s.id}</span>
+                      {s.agent_type && <span class="ws-tag">{s.agent_type}</span>}
+                      <span class="muted">{s.steps ? `${s.steps}st` : `${s.elapsed_s}s`}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {selRun && (() => {
@@ -412,7 +468,7 @@ export function StageTab({
                 ? 'working'
                 : 'idle';
         const m = usageMetrics(selRun.usage);
-        const hitLabel = m.hitPct != null ? `${m.hitPct}% cache hit` : '0% cache hit';
+        const hitLabel = m.hitPct != null ? `${m.hitPct}% cache hit` : 'cache n/a';
         const costStr = selRun.usage.cost_usd != null ? `$${selRun.usage.cost_usd.toFixed(4)}` : 'cost n/a';
         const win = selRun.usage.context_window;
         const used = Math.max(0, selRun.usage.context_used || 0);
@@ -451,8 +507,23 @@ export function StageTab({
                 <>
                   <div style="font-weight:600;font-size:12.5px">{selRun.label}</div>
                   <div class="row">
-                    <span class="pill neutral">{selRun.steer === 'native' ? 'steerable' : 'queues'}</span>
-                    <span class="pill neutral">{selRun.autonomy === 'auto' ? 'auto' : 'asks first'}</span>
+                    {selRun.source === 'antigravity_subagent' ? (
+                      <>
+                        <span class="pill neutral">Antigravity subagent</span>
+                        <span class="pill neutral">read-only mirror</span>
+                        {selRun.agent_type && <span class="pill neutral">{selRun.agent_type}</span>}
+                      </>
+                    ) : selRun.archived ? (
+                      <>
+                        <span class="pill neutral">archived run</span>
+                        <span class="pill neutral">read-only history</span>
+                      </>
+                    ) : (
+                      <>
+                        <span class="pill neutral">{selRun.steer === 'native' ? 'steerable' : 'queues'}</span>
+                        <span class="pill neutral">{selRun.autonomy === 'auto' ? 'auto' : 'asks first'}</span>
+                      </>
+                    )}
                     {selRun.pending && selRun.pending.length > 0 && (
                       <span class="pill warn">● {selRun.pending.length} waiting on you</span>
                     )}

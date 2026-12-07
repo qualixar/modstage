@@ -29,7 +29,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, antigravity_telemetry
+from . import __version__, antigravity_telemetry, history
 
 URL = os.environ.get("MODSTAGE_URL", "http://127.0.0.1:47321")
 HOME = Path(os.environ.get("MODSTAGE_HOME", Path.home() / ".modstage"))
@@ -639,6 +639,19 @@ def collect_telemetry(
     }
 
 
+def _merge_archived_runs(live_runs: list[dict], client) -> list[dict]:
+    """Merge persisted Antigravity-scoped runs from runs_history.db (never exposing Claude-only runs)."""
+    if not isinstance(client, BridgeClient):
+        return list(live_runs)
+    archived = history.list_runs(HOME, antigravity_only=True)
+    if not archived:
+        return list(live_runs)
+    live_ids = {str(r.get("id") or "") for r in live_runs}
+    merged = [r for r in archived if str(r.get("id") or "") not in live_ids]
+    merged.extend(live_runs)
+    return merged
+
+
 def build_state(
     cwd: str | None = None,
     run_id: str | None = None,
@@ -651,13 +664,15 @@ def build_state(
     if agents_res.get("error"):
         bridge_error = str(agents_res.get("error"))
         agents = []
-        all_runs = []
+        live_runs = []
         runs_res = {}
     else:
         runs_res = client.call("GET", "/runs")
         bridge_error = str(runs_res.get("error") or "")
         agents = agents_res.get("agents") or []
-        all_runs = runs_res.get("runs") or []
+        live_runs = runs_res.get("runs") or []
+
+    all_runs = _merge_archived_runs(live_runs, client)
 
     norm_ws = _norm_cwd(workspace) if workspace else ""
     scope_label = (Path(norm_ws).name or norm_ws) if norm_ws else "All workspaces"
@@ -667,8 +682,23 @@ def build_state(
         all_runs, norm_ws, req_conv_raw, host_session,
     )
 
+    host_subagents = (
+        list(host_session.get("subagent_runs") or [])
+        if (host_session.get("available") and session_mode != "all")
+        else []
+    )
+    sub_by_id = {str(s.get("id") or ""): s for s in host_subagents if s.get("id")}
+
     scoped_ids = {str(r.get("id") or "") for r in scoped_runs}
-    target_id = run_id if (run_id and run_id in scoped_ids) else (scoped_runs[-1]["id"] if scoped_runs else "")
+    archived_ids = {str(r.get("id") or "") for r in scoped_runs if r.get("archived")}
+    if run_id and run_id in sub_by_id:
+        target_id = run_id
+    elif run_id and run_id in scoped_ids:
+        target_id = run_id
+    elif scoped_runs:
+        target_id = scoped_runs[-1]["id"]
+    else:
+        target_id = ""
     host_ws = str(host_session.get("workspace") or "") if host_session.get("available") else ""
     work_cwd = norm_ws or host_ws or POOL.default_cwd(cwd) or (POOL.run_cwd(target_id) if target_id else "")
 
@@ -680,20 +710,25 @@ def build_state(
     detail = None
     if target_id:
         after = max(0, _safe_int(after_seq, 0))
-        got = client.call("GET", f"/runs/{urllib.parse.quote(target_id)}?after={after}")
-        if not got.get("error"):
-            if isinstance(got.get("run"), dict):
-                run_obj = got["run"]
-                events = got.get("events") if isinstance(got.get("events"), list) else []
-            else:
-                run_obj = {k: v for k, v in got.items() if k != "new_events"}
-                events = got.get("new_events") if isinstance(got.get("new_events"), list) else []
-            detail = {
-                "run": run_obj,
-                "events": events,
-                "partial": got.get("partial") or "",
-                "after": after,
-            }
+        if target_id in sub_by_id:
+            detail = antigravity_telemetry.collect_subagent_detail(sub_by_id[target_id], after=after)
+        elif target_id in archived_ids:
+            detail = history.read_run_detail(HOME, target_id, after=after)
+        else:
+            got = client.call("GET", f"/runs/{urllib.parse.quote(target_id)}?after={after}")
+            if not got.get("error"):
+                if isinstance(got.get("run"), dict):
+                    run_obj = got["run"]
+                    events = got.get("events") if isinstance(got.get("events"), list) else []
+                else:
+                    run_obj = {k: v for k, v in got.items() if k != "new_events"}
+                    events = got.get("new_events") if isinstance(got.get("new_events"), list) else []
+                detail = {
+                    "run": run_obj,
+                    "events": events,
+                    "partial": got.get("partial") or "",
+                    "after": after,
+                }
 
     scope_meta = {
         "workspace": norm_ws,
@@ -704,6 +739,7 @@ def build_state(
         "session_mode": session_mode,
         "run_count": len(scoped_runs),
         "workspace_run_count": len(ws_runs),
+        "subagent_count": len(host_subagents),
     }
 
     return {
@@ -718,6 +754,7 @@ def build_state(
         "agents": agents,
         "runs": all_runs,
         "scoped_runs": scoped_runs,
+        "host_subagents": host_subagents,
         "inbox": all_inbox,
         "scoped_inbox": scoped_inbox,
         "board": board if isinstance(board, dict) and not board.get("error") else {},
@@ -917,7 +954,8 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
         ws = _norm_cwd(args.get("workspace")) if args.get("workspace") else ""
         work_cwd = ws or _norm_cwd(args.get("cwd")) or POOL.default_cwd(None)
         client = POOL.for_cwd(work_cwd or None)
-        runs = (client.call("GET", "/runs")).get("runs") or []
+        live_runs = (client.call("GET", "/runs")).get("runs") or []
+        runs = _merge_archived_runs(live_runs, client)
         req_conv = str(args.get("conversation_id") or "").strip()
         hs = antigravity_telemetry.collect_host_telemetry(ws, conversation_id=req_conv)
         ws_runs, scoped, active_host_id, session_mode, req_conv = _scope_runs(runs, ws, req_conv, hs)
@@ -1060,6 +1098,10 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
         if not POOL.allow_run(rid, conv):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/close", {})
+        if name == "app_close":
+            history.dismiss_run(HOME, rid)
+            if out.get("error") and "no run" in str(out.get("error")).lower():
+                out = {"ok": "dismissed archived run"}
     elif name == "stage_board":
         raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""

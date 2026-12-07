@@ -44,6 +44,7 @@ class Run:
         self.owns = list(owns or [])
         # the Claude Code session that started this run: its panel, band and tools see it, others do not
         self.owner = owner or ""
+        self.owner_surface = "antigravity" if str(host_session_id or "").strip() else "claude"
         # optional Antigravity host conversation id for hierarchical Workspace -> Session scoping
         self.host_session_id = str(host_session_id or "").strip()[:120]
         # set when the CLI refused an action it could not ask about (headless agy); cleared on the next turn
@@ -77,8 +78,29 @@ class Run:
         self.adapter = None
         self._lock = threading.RLock()
         self._changed = threading.Condition(self._lock)
+        self._history_base = RUNS_DIR.parent
+        self._last_hist_save = 0.0
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
         self._log = (RUNS_DIR / f"{self.id}.jsonl").open("a", encoding="utf-8")
+        self._save_history(force=True)
+
+    def _save_history(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and (now - self._last_hist_save) < 1.5:
+            return
+        self._last_hist_save = now
+        try:
+            from . import history
+            snap = self.summary()
+            snap["ended_at"] = self.ended_at
+            history.save_run(
+                self._history_base,
+                snap,
+                final_text=self.final_text,
+                owner_surface=getattr(self, "owner_surface", ""),
+            )
+        except Exception:
+            pass
 
     # ---- writes (adapters call these from their reader threads) ----
 
@@ -115,11 +137,15 @@ class Run:
                 BOARD.ended(self)
             else:
                 board_for(self.cwd).heartbeat(self.id, "working" if status in LIVE else "idle")
+            self._save_history(force=True)
+        elif "model" in fields or "final_text" in fields or "error" in fields:
+            self._save_history(force=False)
 
     def set_usage(self, **fields) -> None:
         with self._changed:
             self.usage.update({k: v for k, v in fields.items() if v is not None})
             self._changed.notify_all()
+        self._save_history(force=True)
 
     def add_usage(self, **deltas) -> None:
         """Live counting for agents that report usage per model call."""
@@ -128,6 +154,7 @@ class Run:
                 if value:
                     self.usage[key] = (self.usage.get(key) or 0) + value
             self._changed.notify_all()
+        self._save_history(force=False)
 
     def touch(self, paths: list[str]) -> None:
         """Record files this run changed; the board reports overlaps with other live runs."""
@@ -280,5 +307,6 @@ class Run:
         return text if len(text) <= limit else "…" + text[-limit:]
 
     def close_log(self) -> None:
+        self._save_history(force=True)
         if not self._log.closed:
             self._log.close()

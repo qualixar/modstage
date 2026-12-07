@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import board_api, registry
+from . import history
 from .board import all_boards, board_for
 from .claims import BOARD
 from .run import RUNS, Run
@@ -81,6 +82,9 @@ def start_run(body: dict, owner: str) -> Run:
     registry.check_effort(engine, body.get("model"), effort)
     run = Run(spec, prompt, cwd, body.get("model"), body.get("label"), body.get("autonomy", "ask"), owns,
               owner=owner, effort=effort, host_session_id=str(body.get("host_session_id") or ""))
+    sess_name = (SESSIONS.get(owner) or {}).get("session", "")
+    run.owner_surface = "antigravity" if str(sess_name).startswith("agy-") else "claude"
+    run._save_history(force=True)
     run.start_images = images_from(body)
     RUNS[run.id] = run
     BOARD.register(run)
@@ -512,6 +516,7 @@ def _keeper() -> None:
 
 
 def main() -> None:
+    history.mark_orphans_done(HOME)
     threading.Thread(target=_keeper, daemon=True).start()
     threading.Thread(target=MESH.enable, daemon=True).start()
     registry.prefetch_models()

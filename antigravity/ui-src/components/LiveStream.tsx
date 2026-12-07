@@ -103,13 +103,30 @@ export function LiveStream({
       : 'Pick an agent above to start a run.';
 
   const isRunning = selectedRun && (selectedRun.status === 'running' || selectedRun.status === 'starting');
+  const isReadOnly = Boolean(selectedRun?.read_only);
+  const streamTitle =
+    selectedRun?.source === 'antigravity_subagent'
+      ? 'Antigravity Subagent Stream'
+      : selectedRun?.archived
+        ? 'Archived CLI Stream'
+        : 'Live CLI Stream';
 
   return (
     <div class={`card feed-wrap ${expanded ? 'expanded' : ''}`}>
       <div class="section-head" style="margin-bottom:4px">
         <div class="section-title">
-          Live CLI Stream
-          {selectedRun && (
+          {streamTitle}
+          {selectedRun && isReadOnly && (
+        <div class="ev" style="margin-top:6px">
+          <span class="muted">
+            {selectedRun.source === 'antigravity_subagent'
+              ? 'Read-only live mirror of Antigravity host subagent (managed by your active Antigravity session).'
+              : 'Archived completed ModStage run (persisted across restarts). Start a new run above to continue.'}
+          </span>
+        </div>
+      )}
+
+      {selectedRun && !isReadOnly && (
             <span class="section-sub mono">
               {selectedRun.name || selectedRun.engine} · {selectedRun.id}
             </span>
@@ -200,7 +217,17 @@ export function LiveStream({
         </div>
       )}
 
-      {selectedRun && (
+      {selectedRun && isReadOnly && (
+        <div class="ev" style="margin-top:6px">
+          <span class="muted">
+            {selectedRun.source === 'antigravity_subagent'
+              ? 'Read-only live mirror of Antigravity host subagent (managed by your active Antigravity session).'
+              : 'Archived completed ModStage run (persisted across restarts). Start a new run above to continue.'}
+          </span>
+        </div>
+      )}
+
+      {selectedRun && !isReadOnly && (
         <div class="composer-box" style={`border-color:${safeHex(selectedRun.color)}`}>
           <div class="row" style="justify-content:space-between">
             <span class="muted">

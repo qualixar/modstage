@@ -62,6 +62,8 @@ function ModStageApp() {
       }
 
       const visibleRuns = data.scoped_runs ?? (workspace ? data.runs.filter((r) => r.cwd === workspace) : data.runs);
+      const visibleSubs = data.host_subagents ?? [];
+      const allSelectable = [...visibleRuns, ...visibleSubs];
       let nextRun = reqRun;
       if (!nextRun && visibleRuns.length) {
         const live = visibleRuns.find((r) => r.status === 'running' || r.status === 'starting');
@@ -70,7 +72,7 @@ function ModStageApp() {
         lastSeqRef.current = 0;
         setSelectedRun(nextRun);
         setEvents([]);
-      } else if (nextRun && !visibleRuns.some((r) => r.id === nextRun)) {
+      } else if (nextRun && !allSelectable.some((r) => r.id === nextRun)) {
         nextRun = visibleRuns[0]?.id || '';
         paramsRef.current.selectedRun = nextRun;
         lastSeqRef.current = 0;
@@ -182,6 +184,8 @@ function ModStageApp() {
       : state.runs;
   }, [state.scoped_runs, state.runs, workspaceFilter]);
 
+  const hostSubagents = useMemo(() => state.host_subagents || [], [state.host_subagents]);
+
   const scopedInbox = useMemo(() => {
     if (state.scoped_inbox) return state.scoped_inbox;
     const ids = new Set(scopedRuns.map((r) => r.id));
@@ -262,6 +266,7 @@ function ModStageApp() {
         workspaces={workspaces}
         state={state}
         scopedRuns={scopedRuns}
+        hostSubagents={hostSubagents}
         scopedInbox={scopedInbox}
         error={error}
         ageS={ageS}
@@ -282,6 +287,7 @@ function ModStageApp() {
         <StageTab
           state={state}
           scopedRuns={scopedRuns}
+          hostSubagents={hostSubagents}
           scopedInbox={scopedInbox}
           selectedRunId={selectedRun}
           onSelectRun={handleSelectRun}

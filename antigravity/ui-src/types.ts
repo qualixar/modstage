@@ -65,6 +65,13 @@ export type RunSummary = {
   autonomy?: string;
   usage: Usage;
   pending?: PendingApproval[];
+  source?: string;
+  agent_type?: string;
+  steps?: number;
+  calls?: number;
+  cache_hit_pct?: number | null;
+  archived?: boolean;
+  read_only?: boolean;
 };
 
 export type EventRow = {
@@ -103,6 +110,8 @@ export type HostModelRow = {
   last_context_used: number;
   context_window: number;
   current_context_pct?: number | null;
+  last_context_pct?: number | null;
+  active?: boolean;
 };
 
 export type RecentHostSession = {
@@ -113,6 +122,7 @@ export type RecentHostSession = {
   workspace_path?: string;
   steps: number;
   child_runs?: number;
+  subagents?: number;
 };
 
 export type HostSessionTelemetry = {
@@ -125,8 +135,12 @@ export type HostSessionTelemetry = {
   workspace?: string;
   workspace_label?: string;
   subagents?: number;
+  subagents_working?: number;
+  subagents_finished?: number;
+  subagent_runs?: RunSummary[];
   steps?: number;
   last_model?: string;
+  active_models?: string[];
   context_used?: number;
   context_window?: number;
   context_pct?: number | null;
@@ -134,6 +148,8 @@ export type HostSessionTelemetry = {
   bottleneck_window?: number;
   bottleneck_pct?: number | null;
   compact_recommended?: boolean;
+  compacted?: boolean;
+  compactions?: number;
   orchestrator_mode?: boolean;
   compact_at?: number;
   last_cache_hit_pct?: number | null;
@@ -153,6 +169,7 @@ export type TelemetryScope = {
   session_mode?: 'auto' | 'pinned' | 'all';
   run_count: number;
   workspace_run_count?: number;
+  subagent_count?: number;
 };
 
 export type TelemetryPayload = {
@@ -198,6 +215,7 @@ export type StatePayload = {
   agents: AgentInfo[];
   runs: RunSummary[];
   scoped_runs?: RunSummary[];
+  host_subagents?: RunSummary[];
   inbox: PendingApproval[];
   scoped_inbox?: PendingApproval[];
   board?: BoardPayload;

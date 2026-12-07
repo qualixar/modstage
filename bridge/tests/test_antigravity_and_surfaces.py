@@ -1630,6 +1630,228 @@ class Ep4ExtensionTests(unittest.TestCase):
         ensure_fn.assert_called_once()
         self.assertTrue(res["restarted"])
 
+    def test_telemetry_model_switching_compaction_subagents_and_history_persistence(self):
+        from modstage import antigravity_telemetry, history
+
+        with tempfile.TemporaryDirectory() as tmp:
+            antigravity_telemetry._TRANSCRIPT_CACHE.clear()
+            antigravity_telemetry._SUBAGENT_EVENTS_CACHE.clear()
+
+            # 1. Switching from Claude Opus (200k) -> pure Gemini Neon High (512k) must NOT leave Claude as bottleneck
+            t_switch = Path(tmp) / "switch.jsonl"
+            lines = [
+                json.dumps({"type": "USER_INPUT", "created_at": "2026-12-07T15:00:00Z"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "claude-opus-5-5-high", "input_tokens": 20_000, "cache_read_tokens": 170_000, "output_tokens": 2_000, "created_at": "2026-12-07T15:01:00Z"}),
+                json.dumps({"type": "USER_INPUT", "created_at": "2026-12-07T15:10:00Z"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 12_600, "cache_read_tokens": 178_000, "output_tokens": 2_000, "created_at": "2026-12-07T15:11:00Z"}),
+            ]
+            t_switch.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            r_sw = antigravity_telemetry._parse_transcript(t_switch)
+            self.assertEqual(r_sw["last_model"], "gemini-4-neon-high")
+            self.assertEqual(r_sw["active_models"], ["gemini-4-neon-high"])
+            self.assertFalse(r_sw["orchestrator_mode"])
+            self.assertEqual(r_sw["bottleneck_model"], "gemini-4-neon-high")
+            self.assertEqual(r_sw["bottleneck_window"], 512_000)
+            self.assertEqual(r_sw["bottleneck_pct"], 37.6)
+            self.assertFalse(r_sw["compact_recommended"])
+            by_m = {r["model"]: r for r in r_sw["per_model"]}
+            self.assertTrue(by_m["gemini-4-neon-high"]["active"])
+            self.assertEqual(by_m["gemini-4-neon-high"]["current_context_pct"], 37.6)
+            self.assertFalse(by_m["claude-opus-5-5-high"]["active"])
+            self.assertIsNone(by_m["claude-opus-5-5-high"]["current_context_pct"])
+
+            # 2. CHECKPOINT compaction must NOT set last_model="unknown" or leave stale pre-compact 100% context
+            t_compact = Path(tmp) / "compact.jsonl"
+            c_lines = [
+                json.dumps({"type": "USER_INPUT", "created_at": "2026-12-07T16:00:00Z"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 10_000, "cache_read_tokens": 350_000, "output_tokens": 2_000, "created_at": "2026-12-07T16:01:00Z"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-medium", "input_tokens": 10_000, "cache_read_tokens": 355_000, "output_tokens": 1_500, "created_at": "2026-12-07T16:02:00Z"}),
+                json.dumps({"type": "CHECKPOINT", "input_tokens": 2_308, "cache_read_tokens": 359_841, "output_tokens": 6_081, "created_at": "2026-12-07T16:03:00Z"}),
+            ]
+            t_compact.write_text("\n".join(c_lines) + "\n", encoding="utf-8")
+            r_cp = antigravity_telemetry._parse_transcript(t_compact)
+            self.assertTrue(r_cp["compacted"])
+            self.assertEqual(r_cp["compactions"], 1)
+            self.assertEqual(r_cp["last_model"], "gemini-4-hydrogen-medium")
+            self.assertNotIn("unknown", [r["model"] for r in r_cp["per_model"]])
+            self.assertEqual(r_cp["context_used"], 6_081)
+            self.assertFalse(r_cp["compact_recommended"])
+            self.assertFalse(r_cp["orchestrator_mode"])
+
+            # After compact, switching to pure Neon High clears Orchestrator mode completely
+            c_lines.append(json.dumps({"type": "USER_INPUT", "created_at": "2026-12-07T16:04:00Z"}))
+            c_lines.append(json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 48_900, "cache_read_tokens": 48_000, "output_tokens": 2_000, "created_at": "2026-12-07T16:05:00Z"}))
+            t_compact.write_text("\n".join(c_lines) + "\n", encoding="utf-8")
+            antigravity_telemetry._TRANSCRIPT_CACHE.clear()
+            r_after = antigravity_telemetry._parse_transcript(t_compact)
+            self.assertFalse(r_after["compacted"])
+            self.assertFalse(r_after["orchestrator_mode"])
+            self.assertEqual(r_after["active_models"], ["gemini-4-neon-high"])
+            self.assertEqual(r_after["bottleneck_window"], 512_000)
+            self.assertEqual(r_after["bottleneck_pct"], 19.3)
+
+            # 2b. Output-only CHECKPOINT (missing input_tokens & cache_read_tokens) must still compact cleanly
+            t_cp_out = Path(tmp) / "compact_out_only.jsonl"
+            t_cp_out.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 100_000, "cache_read_tokens": 0, "output_tokens": 1_000}) + "\n"
+                + json.dumps({"type": "CHECKPOINT", "output_tokens": 4_200, "created_at": "2026-12-07T16:06:00Z"}) + "\n",
+                encoding="utf-8",
+            )
+            r_cpo = antigravity_telemetry._parse_transcript(t_cp_out)
+            self.assertTrue(r_cpo["compacted"])
+            self.assertEqual(r_cpo["compactions"], 1)
+            self.assertEqual(r_cpo["context_used"], 4_200)
+            self.assertEqual(r_cpo["last_model"], "gemini-4-neon-high")
+            self.assertFalse(r_cpo["compact_recommended"])
+
+            # 3. Switching off Orchestrator without /compact clears orchestrator_mode after 2 pure user turns
+            t_no_cp = Path(tmp) / "no_cp.jsonl"
+            nc_lines = [
+                json.dumps({"type": "USER_INPUT"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 10_000, "cache_read_tokens": 90_000, "output_tokens": 1_000}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-medium", "input_tokens": 10_000, "cache_read_tokens": 95_000, "output_tokens": 1_000}),
+                json.dumps({"type": "USER_INPUT"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 10_000, "cache_read_tokens": 100_000, "output_tokens": 1_000}),
+                json.dumps({"type": "USER_INPUT"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 10_000, "cache_read_tokens": 110_000, "output_tokens": 1_000}),
+            ]
+            t_no_cp.write_text("\n".join(nc_lines) + "\n", encoding="utf-8")
+            r_nc = antigravity_telemetry._parse_transcript(t_no_cp)
+            self.assertFalse(r_nc["orchestrator_mode"])
+            self.assertEqual(r_nc["active_models"], ["gemini-4-neon-high"])
+
+            # 4. Antigravity subagent discovery (running + finished + protobuf Role + read-only detail stream)
+            agy_dir = Path(tmp) / "agy_data"
+            agy_dir.mkdir()
+            ws_dir = Path(tmp) / "ws_proj"
+            ws_dir.mkdir()
+            db_path = agy_dir / "conversation_summaries.db"
+
+            def _pb_varint(n: int) -> bytes:
+                out = bytearray()
+                while True:
+                    b = n & 0x7F
+                    n >>= 7
+                    if n:
+                        out.append(b | 0x80)
+                    else:
+                        out.append(b)
+                        return bytes(out)
+
+            def _pb_str(field_no: int, val: str) -> bytes:
+                raw = val.encode("utf-8")
+                return _pb_varint((field_no << 3) | 2) + _pb_varint(len(raw)) + raw
+
+            def _pb_msg(field_no: int, body: bytes) -> bytes:
+                return _pb_varint((field_no << 3) | 2) + _pb_varint(len(body)) + body
+
+            blob_sub1 = _pb_msg(17, _pb_msg(8, _pb_str(1, "self") + _pb_str(2, "SEO Launch Lead") + _pb_str(12, "inherit")))
+            blob_sub2 = _pb_msg(17, _pb_msg(8, _pb_str(1, "image-generator") + _pb_str(2, "3D Shield Sticker") + _pb_str(12, "flash")))
+
+            con = sqlite3.connect(str(db_path))
+            con.execute(
+                "CREATE TABLE conversation_summaries ("
+                "conversation_id TEXT PRIMARY KEY, title TEXT, step_count INTEGER, "
+                "last_modified_time TEXT, workspace_uris TEXT, status TEXT, agent_name TEXT, "
+                "parent_conversation_id TEXT, not_fully_idle INTEGER, killed INTEGER, raw_summary BLOB)"
+            )
+            ws_uri = json.dumps([f"file://{ws_dir}"])
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                ("parent-11111111", "Main Session", 100, "2026-12-07T20:00:00Z", ws_uri, "CASCADE_RUN_STATUS_IDLE", "", "", 0, 0, b""),
+            )
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                ("sub11111-aaaa", "", 12, "2026-12-07T20:02:00Z", ws_uri, "CASCADE_RUN_STATUS_RUNNING", "self", "parent-11111111", 1, 0, blob_sub1),
+            )
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                ("sub22222-bbbb", "", 7, "2026-12-07T20:01:00Z", ws_uri, "CASCADE_RUN_STATUS_IDLE", "image-generator", "parent-11111111", 0, 0, blob_sub2),
+            )
+            con.commit()
+            con.close()
+
+            sub1_log = agy_dir / "brain" / "sub11111-aaaa" / ".system_generated" / "logs" / "transcript.jsonl"
+            sub1_log.parent.mkdir(parents=True)
+            sub1_log.write_text(
+                json.dumps({
+                    "type": "PLANNER_RESPONSE",
+                    "model": "gemini-4-neon-high",
+                    "input_tokens": 5_000,
+                    "cache_read_tokens": 25_000,
+                    "output_tokens": 500,
+                    "created_at": "2026-12-07T20:01:30Z",
+                    "tool_calls": [{"name": "search_web", "arguments": {"query": "modstage"}}],
+                    "content": "Checking SEO signals",
+                }) + "\n",
+                encoding="utf-8",
+            )
+
+            old_agy = antigravity_telemetry.AGY_DATA_DIR
+            antigravity_telemetry.AGY_DATA_DIR = agy_dir
+            try:
+                hs = antigravity_telemetry.collect_host_telemetry(str(ws_dir))
+                self.assertTrue(hs["available"])
+                self.assertEqual(hs["subagents"], 2)
+                self.assertEqual(hs["subagents_working"], 1)
+                self.assertEqual(hs["subagents_finished"], 1)
+                names = {s["name"]: s for s in hs["subagent_runs"]}
+                self.assertEqual(names["SEO Launch Lead"]["status"], "running")
+                self.assertEqual(names["SEO Launch Lead"]["model"], "gemini-4-neon-high")
+                self.assertEqual(names["3D Shield Sticker"]["status"], "done")
+                det = antigravity_telemetry.collect_subagent_detail(names["SEO Launch Lead"], after=0)
+                self.assertGreaterEqual(len(det["events"]), 2)
+                self.assertEqual(det["events"][0]["kind"], "tool")
+                self.assertEqual(det["events"][0]["text"], "search_web")
+            finally:
+                antigravity_telemetry.AGY_DATA_DIR = old_agy
+
+            # 5. Persistent runs_history.db survives bridge restart & plugin reload
+            hist_home = Path(tmp) / "modstage_home"
+            old_runs_dir = run.RUNS_DIR
+            old_mcp_home = mcp_app.HOME
+            run.RUNS_DIR = hist_home / "runs"
+            mcp_app.HOME = hist_home
+            try:
+                spec = dict(next(a for a in registry.BUILTIN if a["id"] == "codex"))
+                r_obj = run.Run(spec, "audit telemetry", str(ws_dir), "gpt-6.1-terra", "Codex audit", host_session_id="parent-11111111")
+                r_obj.add("tool", "pytest")
+                r_obj.set_usage(input=50_000, cached=40_000, output=600, context_used=50_600, context_window=400_000, cost_usd=0.025)
+                r_obj.set(status="running", activity="testing")
+                r_obj.close_log()
+
+                # Simulate bridge restart settling orphan running row to done
+                history.mark_orphans_done(hist_home)
+                listed = history.list_runs(hist_home)
+                self.assertEqual(len(listed), 1)
+                self.assertEqual(listed[0]["id"], r_obj.id)
+                self.assertEqual(listed[0]["status"], "done")
+                self.assertTrue(listed[0]["archived"])
+                self.assertEqual(listed[0]["usage"]["cached"], 40_000)
+                self.assertEqual(listed[0]["usage"]["cost_usd"], 0.025)
+
+                # Claude-only run (no host_session_id) must NEVER leak into Antigravity's archived list
+                r_claude_only = run.Run(spec, "private claude task", str(ws_dir), "gpt-6.1-terra", "Private Claude", host_session_id="")
+                r_claude_only.set(status="done", activity="finished")
+                r_claude_only.close_log()
+
+                # _merge_archived_runs restores persisted Antigravity run for a real BridgeClient without leaking Claude-only runs
+                bc = mcp_app.BridgeClient("http://127.0.0.1:47321")
+                merged = mcp_app._merge_archived_runs([], bc)
+                self.assertEqual([x["id"] for x in merged], [r_obj.id])
+
+                # Archived detail reads persisted events from runs/<id>.jsonl
+                arch_det = history.read_run_detail(hist_home, r_obj.id, after=0)
+                self.assertIsNotNone(arch_det)
+                self.assertEqual(arch_det["events"][0]["text"], "pytest")
+
+                # Dismissing removes from active archived Antigravity list
+                history.dismiss_run(hist_home, r_obj.id)
+                self.assertEqual(history.list_runs(hist_home, antigravity_only=True), [])
+            finally:
+                run.RUNS_DIR = old_runs_dir
+                mcp_app.HOME = old_mcp_home
+
 
 if __name__ == "__main__":
     unittest.main()

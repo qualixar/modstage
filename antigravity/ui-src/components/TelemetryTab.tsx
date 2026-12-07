@@ -48,11 +48,20 @@ export function TelemetryTab({
   const bnPct = hs?.bottleneck_pct != null ? Math.min(100, Math.round(hs.bottleneck_pct)) : hostPct;
   const effectivePct = Math.max(hostPct, bnPct);
   const hasBottleneck = Boolean(hs?.bottleneck_window && hs?.context_window && hs.bottleneck_window < hs.context_window);
-  const isOrch = Boolean(hs?.orchestrator_mode || hasBottleneck);
-  const hostBarCol = effectivePct >= 80 ? 'var(--bad)' : effectivePct >= 55 ? 'var(--warn)' : 'var(--teal)';
+  const isOrch = Boolean(hs?.orchestrator_mode);
+  const isCompacted = Boolean(hs?.compacted);
+  const hostBarCol = isCompacted
+    ? 'var(--teal)'
+    : effectivePct >= 80
+      ? 'var(--bad)'
+      : effectivePct >= 55
+        ? 'var(--warn)'
+        : 'var(--teal)';
   const shortBnModel = (hs?.bottleneck_model || 'planner').replace(/^gemini-\d+-/, '');
   const shortLastModel = (hs?.last_model || '').replace(/^gemini-\d+-/, '');
   const compactAt = hs?.compact_at || (hs?.bottleneck_window ? Math.round(hs.bottleneck_window * 0.8) : 0);
+  const childRunCount = telemetry.scope?.run_count ?? runs.length;
+  const childHasTokens = (agg?.input || 0) > 0;
   const scopeLabel = telemetry.scope?.label || 'All workspaces';
   const sessionLabel =
     sessionId === '__all__'
@@ -80,10 +89,14 @@ export function TelemetryTab({
                 Antigravity Host Session
                 {hs.available && hs.short_id && <span class="pill neutral mono">{hs.short_id}</span>}
                 {hs.available && hs.subagents ? (
-                  <span class="pill">+{hs.subagents} subagent{hs.subagents === 1 ? '' : 's'}</span>
+                  <span class="pill">
+                    +{hs.subagents} subagent{hs.subagents === 1 ? '' : 's'}
+                    {hs.subagents_working ? ` (${hs.subagents_working} working)` : ''}
+                  </span>
                 ) : null}
                 {hs.available && isOrch && <span class="pill neutral">Orchestrator</span>}
-                {hs.available && hs.last_cache_hit_pct != null && (
+                {hs.available && isCompacted && <span class="pill">Compacted</span>}
+                {hs.available && hs.last_cache_hit_pct != null && !isCompacted && (
                   <span class="pill">{hs.last_cache_hit_pct}% hit</span>
                 )}
                 {hs.available && hs.compact_recommended && (
@@ -126,7 +139,11 @@ export function TelemetryTab({
                     <div class="ctx-seg" style={`width:${effectivePct}%;background:${hostBarCol}`} />
                   </div>
                   <div class="mono muted" style="margin-bottom:6px">
-                    {isOrch && hs.bottleneck_window ? (
+                    {isCompacted ? (
+                      <>
+                        Post-compact ~{kNum(hs.context_used)}/{kNum(hs.context_window)} ({hostPct}%)
+                      </>
+                    ) : isOrch && hasBottleneck && hs.bottleneck_window ? (
                       <>
                         {shortBnModel} limit {bnPct}% ({kNum(hs.context_used)}/{kNum(hs.bottleneck_window)}) · compact ~{kNum(compactAt)}
                         {hs.context_window && hs.context_window !== hs.bottleneck_window
@@ -135,33 +152,46 @@ export function TelemetryTab({
                       </>
                     ) : (
                       <>
-                        Ctx {hostPct}% ({kNum(hs.context_used)}/{kNum(hs.context_window)})
+                        Ctx {hostPct}% ({kNum(hs.context_used)}/{kNum(hs.context_window)}) · compact ~{kNum(compactAt)}
                       </>
                     )}{' '}
                     · {hs.totals?.calls || 0} calls · in{' '}
                     {kNum(hs.totals?.total_in || 0)} ({kNum(hs.totals?.cache_read || 0)} cached,{' '}
                     {kNum(hs.totals?.fresh_in || 0)} fresh) · out {kNum(hs.totals?.output || 0)}
                     {hs.session_cache_hit_pct != null ? ` · avg ${hs.session_cache_hit_pct}% hit` : ''}
+                    {hs.compactions ? ` · ${hs.compactions} compact${hs.compactions === 1 ? '' : 's'}` : ''}
                   </div>
                   {(hs.per_model || []).length > 0 && (
                     <div style="display:flex;flex-direction:column;gap:3px;margin-bottom:8px">
                       {(hs.per_model || []).map((hm) => {
+                        const isActiveModel = hm.active !== false;
                         const mPct = hm.current_context_pct != null ? Math.min(100, Math.round(hm.current_context_pct)) : null;
+                        const lastPct = hm.last_context_pct != null ? Math.min(100, Math.round(hm.last_context_pct)) : null;
                         const mCol = mPct == null ? 'var(--muted)' : mPct >= 80 ? 'var(--bad)' : mPct >= 55 ? 'var(--warn)' : 'var(--teal)';
                         return (
-                          <div key={hm.model} class="kv">
+                          <div key={hm.model} class="kv" style={isActiveModel ? '' : 'opacity:0.72'}>
                             <span>
-                              <strong class="mono">{hm.model}</strong> <span class="muted">({hm.calls} calls)</span>
+                              <strong class="mono">{hm.model}</strong>{' '}
+                              <span class="muted">({hm.calls} calls)</span>{' '}
+                              {isActiveModel ? (
+                                <span class="pill" style="font-size:9px;padding:1px 5px">active</span>
+                              ) : (
+                                <span class="pill neutral" style="font-size:9px;padding:1px 5px">switched</span>
+                              )}
                             </span>
                             <span class="mono muted">
-                              {mPct != null && (
+                              {isActiveModel && mPct != null ? (
                                 <>
                                   <span style={`color:${mCol};font-weight:600`}>
                                     ctx {mPct}%/{kNum(hm.context_window)}
                                   </span>{' '}
                                   ·{' '}
                                 </>
-                              )}
+                              ) : !isActiveModel && lastPct != null ? (
+                                <>
+                                  <span>last {lastPct}%/{kNum(hm.context_window)}</span> ·{' '}
+                                </>
+                              ) : null}
                               in {kNum(hm.total_in)} · {hm.cache_hit_pct != null ? `${hm.cache_hit_pct}% hit` : 'n/a'} · out{' '}
                               {kNum(hm.output)}
                             </span>
@@ -188,7 +218,13 @@ export function TelemetryTab({
                               <strong class="mono">{rs.short_id}</strong> {rs.title}
                             </span>
                             <span class="muted mono">
-                              {rs.child_runs ? `${rs.child_runs} CLI runs` : `${rs.steps} steps`}
+                              {[
+                                rs.child_runs ? `${rs.child_runs} CLI` : '',
+                                rs.subagents ? `${rs.subagents} sub` : '',
+                                `${rs.steps} steps`,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </span>
                           </button>
                         );
@@ -206,10 +242,12 @@ export function TelemetryTab({
         <div class="card">
           <div class="section-head" style={`margin-bottom:${collapsed.child ? '0' : '6px'}`}>
             <div class="section-title">
-              ModStage Child-CLI Runs ({telemetry.scope?.run_count ?? runs.length})
-              <span class="pill">
-                {agg?.cache_hit_pct != null ? `${agg.cache_hit_pct}% cache hit` : '0% cache hit'}
-              </span>
+              ModStage Child-CLI Runs ({childRunCount})
+              {childRunCount > 0 && childHasTokens && agg?.cache_hit_pct != null ? (
+                <span class="pill">{agg.cache_hit_pct}% cache hit</span>
+              ) : (
+                <span class="pill neutral">{childRunCount === 0 ? 'no CLI runs' : 'cache n/a'}</span>
+              )}
             </div>
             <button
               type="button"
@@ -290,7 +328,9 @@ export function TelemetryTab({
                       onClick={() => onSelectWorkspace(w)}
                     >
                       <span class="mono">{w.split('/').pop() || w}</span>
-                      <span class="muted">{runs.filter((r) => r.cwd === w).length} runs</span>
+                      <span class="muted">
+                        {runs.filter((r) => r.cwd === w || r.cwd.startsWith(`${w}/`)).length} runs
+                      </span>
                     </button>
                   ))
                 ) : (

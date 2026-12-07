@@ -12,6 +12,7 @@ interface TopBarProps {
   workspaces: string[];
   state: StatePayload;
   scopedRuns: RunSummary[];
+  hostSubagents: RunSummary[];
   scopedInbox: PendingApproval[];
   error: string;
   ageS: number;
@@ -31,6 +32,7 @@ export function TopBar({
   workspaces,
   state,
   scopedRuns,
+  hostSubagents,
   scopedInbox,
   error,
   ageS,
@@ -39,9 +41,13 @@ export function TopBar({
   statsHidden = false,
   onToggleStats,
 }: TopBarProps): JSX.Element {
-  const working = scopedRuns.filter((r) => r.status === 'running' || r.status === 'starting').length;
+  const cliWorking = scopedRuns.filter((r) => r.status === 'running' || r.status === 'starting').length;
+  const subWorking = hostSubagents.filter((r) => r.status === 'running' || r.status === 'starting').length;
+  const working = cliWorking + subWorking;
   const needsYou = scopedInbox.length;
-  const finished = scopedRuns.filter((r) => r.status === 'idle' || r.status === 'done').length;
+  const cliFinished = scopedRuns.filter((r) => r.status === 'idle' || r.status === 'done').length;
+  const subFinished = hostSubagents.filter((s) => s.status === 'idle' || s.status === 'done').length;
+  const finished = cliFinished + subFinished;
   const knownCosts = scopedRuns.map((r) => r.usage?.cost_usd).filter((c): c is number => c != null);
   const scopeCost = knownCosts.length ? knownCosts.reduce((a, b) => a + b, 0) : null;
   const costComplete = scopedRuns.length > 0 && knownCosts.length === scopedRuns.length;
@@ -50,6 +56,14 @@ export function TopBar({
   const recentSessions = hs?.recent_sessions || [];
   const wsRunCount = state.telemetry?.scope?.workspace_run_count ?? scopedRuns.length;
   const boardAgentsCount = state.board?.agents?.length || 0;
+  const pillParts: string[] = [working ? `${working} working` : 'live'];
+  if (scopedRuns.length > 0 || hostSubagents.length === 0) {
+    pillParts.push(`${scopedRuns.length} CLI`);
+  }
+  if (hostSubagents.length > 0) {
+    pillParts.push(`${hostSubagents.length} sub`);
+  }
+  pillParts.push(`${ageS}s`);
 
   return (
     <>
@@ -60,7 +74,7 @@ export function TopBar({
             <span>ModStage</span>
             <span class={`pill ${error ? 'bad' : needsYou ? 'warn' : ''}`}>
               <span class="live-dot" aria-hidden="true" />
-              {error ? 'bridge error' : `${working ? `${working} working` : 'live'} · ${scopedRuns.length} runs · ${ageS}s`}
+              {error ? 'bridge error' : pillParts.join(' · ')}
             </span>
           </div>
 
@@ -174,7 +188,14 @@ export function TopBar({
         <div class="stats">
           <div class="stat st-work">
             <div class="k"><span class="dot" style="background:var(--run)" />WORKING</div>
-            <div class="v">{working}</div>
+            <div class="v">
+              {working}
+              {hostSubagents.length > 0 && working > 0 && (
+                <span class="muted mono" style="font-size:10px;font-weight:500;margin-left:5px">
+                  {cliWorking} CLI · {subWorking} sub
+                </span>
+              )}
+            </div>
           </div>
           <div class="stat st-need">
             <div class="k"><span class="dot" style="background:var(--warn)" />NEEDS YOU</div>
@@ -182,7 +203,14 @@ export function TopBar({
           </div>
           <div class="stat st-done">
             <div class="k"><span class="dot" style="background:var(--ok)" />FINISHED</div>
-            <div class="v">{finished}</div>
+            <div class="v">
+              {finished}
+              {hostSubagents.length > 0 && (
+                <span class="muted mono" style="font-size:10px;font-weight:500;margin-left:5px">
+                  {cliFinished} CLI · {subFinished} sub
+                </span>
+              )}
+            </div>
           </div>
           <div class="stat st-cost">
             <div class="k"><span class="dot" style="background:var(--teal)" />SPEND</div>
