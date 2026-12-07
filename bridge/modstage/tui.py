@@ -68,9 +68,7 @@ def _fetch_state(cwd: str, run_id: str | None = None) -> dict:
 
 
 def _call_action(tool: str, args: dict) -> dict:
-    res = _attach_call(tool, args)
-    if res is not None:
-        return res
+    # Mutations always go through this TUI process's own bridge session (never via read-only ui.json attach).
     return mcp_app.handle_tool(tool, args, _trusted_surface="tui")
 
 

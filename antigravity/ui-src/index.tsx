@@ -26,6 +26,7 @@ function ModStageApp() {
   const pollGenRef = useRef<number>(0);
   const inFlightRef = useRef<boolean>(false);
   const pendingResetRef = useRef<boolean>(false);
+  const hydratedRef = useRef<boolean>(false);
   const lastSeqRef = useRef<number>(0);
   const resetCountRef = useRef<number>(0);
   const paramsRef = useRef({
@@ -65,15 +66,17 @@ function ModStageApp() {
       const visibleSubs = data.host_subagents ?? [];
       const allSelectable = [...visibleRuns, ...visibleSubs];
       let nextRun = reqRun;
-      if (!nextRun && visibleRuns.length) {
-        const live = visibleRuns.find((r) => r.status === 'running' || r.status === 'starting');
-        nextRun = (live || visibleRuns[visibleRuns.length - 1]).id;
+      if (!nextRun && (visibleRuns.length || visibleSubs.length)) {
+        const liveCli = visibleRuns.find((r) => r.status === 'running' || r.status === 'starting');
+        const liveSub = visibleSubs.find((r) => r.status === 'running' || r.status === 'starting');
+        nextRun = (liveCli || visibleRuns[visibleRuns.length - 1] || liveSub || visibleSubs[0]).id;
         paramsRef.current.selectedRun = nextRun;
         lastSeqRef.current = 0;
         setSelectedRun(nextRun);
         setEvents([]);
       } else if (nextRun && !allSelectable.some((r) => r.id === nextRun)) {
-        nextRun = visibleRuns[0]?.id || '';
+        const liveSub = visibleSubs.find((r) => r.status === 'running' || r.status === 'starting');
+        nextRun = visibleRuns[0]?.id || liveSub?.id || visibleSubs[0]?.id || '';
         paramsRef.current.selectedRun = nextRun;
         lastSeqRef.current = 0;
         setSelectedRun(nextRun);
@@ -108,6 +111,7 @@ function ModStageApp() {
       }
 
       setState(data);
+      hydratedRef.current = true;
       setError(data.bridge_error || '');
       setLastOkAt(Date.now());
       setScopePending(false);
@@ -133,7 +137,8 @@ function ModStageApp() {
         setMcpApp(app);
         app.ontoolresult = (result: any) => {
           if (!alive) return;
-          if (result?.structuredContent?.agents) {
+          if (hydratedRef.current || paramsRef.current.workspace || paramsRef.current.sessionId) return;
+          if (result?.structuredContent?.agents && Array.isArray(result.structuredContent.scoped_runs)) {
             const sc = result.structuredContent as StatePayload;
             if (!paramsRef.current.cwd && sc.cwd) paramsRef.current.cwd = sc.cwd;
             setState(sc);
@@ -244,7 +249,11 @@ function ModStageApp() {
   const handleRestartBridge = async () => {
     setRestartingBridge(true);
     try {
-      await callTool('app_restart_bridge', {});
+      const res: any = await callTool('app_restart_bridge', {});
+      if (res?.error) {
+        setError(String(res.error));
+        return;
+      }
       setError('');
       await refresh(true);
     } catch (e: any) {
@@ -322,19 +331,22 @@ function ModStageApp() {
           }
           onSend={(runId, text, now = false) =>
             runSafely(async () => {
-              await callTool('app_send', { run_id: runId, text, now });
+              const conv = sessionId || state.active_session_id || undefined;
+              await callTool('app_send', { run_id: runId, text, now, ...(conv ? { conversation_id: conv } : {}) });
               await refresh(false);
             })
           }
           onInterrupt={(runId) =>
             runSafely(async () => {
-              await callTool('app_interrupt', { run_id: runId });
+              const conv = sessionId || state.active_session_id || undefined;
+              await callTool('app_interrupt', { run_id: runId, ...(conv ? { conversation_id: conv } : {}) });
               await refresh(false);
             })
           }
           onCloseRun={(runId) =>
             runSafely(async () => {
-              await callTool('app_close', { run_id: runId });
+              const conv = sessionId || state.active_session_id || undefined;
+              await callTool('app_close', { run_id: runId, ...(conv ? { conversation_id: conv } : {}) });
               pollGenRef.current += 1;
               lastSeqRef.current = 0;
               await refresh(true);
@@ -342,7 +354,8 @@ function ModStageApp() {
           }
           onDecide={(runId, approvalId, choice) =>
             runSafely(async () => {
-              await callTool('app_decide', { run_id: runId, approval_id: approvalId, choice });
+              const conv = sessionId || state.active_session_id || undefined;
+              await callTool('app_decide', { run_id: runId, approval_id: approvalId, choice, ...(conv ? { conversation_id: conv } : {}) });
               await refresh(false);
             })
           }

@@ -10,4 +10,8 @@ else
   echo "ModStage bridge directory not found relative to $plugin_root" >&2
   exit 1
 fi
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+  echo "ModStage requires Python 3.10+ (found: $(python3 --version 2>&1 || echo none))" >&2
+  exit 1
+fi
 exec python3 -c "import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; sys.path.insert(0, sys.argv.pop(1)); m = sys.argv.pop(1); import runpy; runpy.run_module(m, run_name='__main__', alter_sys=True)" "$bridge_dir" modstage.mcp_app "$@"

@@ -20,8 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import board_api, registry
-from . import history
+from . import __version__, board_api, history, registry, telemetry_service
 from .board import all_boards, board_for
 from .claims import BOARD
 from .run import RUNS, Run
@@ -80,11 +79,12 @@ def start_run(body: dict, owner: str) -> Run:
     registry.check_model(engine, body.get("model"))
     effort = str(body.get("effort") or "").strip()
     registry.check_effort(engine, body.get("model"), effort)
+    surface = _owner_surface(owner)
+    ohash = _owner_window_hash(owner)
+    host_sid = str(body.get("host_session_id") or "") if surface == "antigravity" else ""
     run = Run(spec, prompt, cwd, body.get("model"), body.get("label"), body.get("autonomy", "ask"), owns,
-              owner=owner, effort=effort, host_session_id=str(body.get("host_session_id") or ""))
-    sess_name = (SESSIONS.get(owner) or {}).get("session", "")
-    run.owner_surface = "antigravity" if str(sess_name).startswith("agy-") else "claude"
-    run._save_history(force=True)
+              owner=owner, effort=effort, host_session_id=host_sid,
+              owner_surface=surface, owner_hash=ohash)
     run.start_images = images_from(body)
     RUNS[run.id] = run
     BOARD.register(run)
@@ -215,26 +215,54 @@ def owner_of(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8", "replace")).hexdigest()
 
 
-def register_session(session: str) -> str:
-    """A Claude Code session joins: returns a fresh secret. Registering again (a reload, a restarted bridge)
-    gives a new secret and a new, empty scope; knowing a session id never grants its runs."""
+def _owner_surface(owner: str | None) -> str:
+    """Server-derived surface for a registered session ('antigravity' or 'claude')."""
+    if not owner:
+        return "claude"
+    rec = SESSIONS.get(owner) or {}
+    if rec.get("surface") in ("antigravity", "claude"):
+        return str(rec["surface"])
+    sess_name = rec.get("session", "")
+    return "antigravity" if str(sess_name).startswith("agy-") else "claude"
+
+
+def _owner_window_hash(owner: str | None) -> str:
+    """Stable per-window owner hash (survives bridge restarts when client sends its in-memory window_key)."""
+    if not owner:
+        return ""
+    rec = SESSIONS.get(owner) or {}
+    return str(rec.get("window_owner") or owner)
+
+
+def register_session(session: str, window_key: str = "") -> str:
+    """A parent session joins: returns a fresh secret. Registering again (a reload, a restarted bridge)
+    gives a new secret and a new, empty live scope; knowing a session id never grants its runs."""
     session = str(session or "").strip()
     if not session:
         raise ValueError("session is required")
     secret = secrets.token_hex(32)
+    owner = owner_of(secret)
+    surface = "antigravity" if session.startswith("agy-") else "claude"
+    wkey = str(window_key or "").strip()
+    window_owner = owner_of(wkey) if (wkey and surface == "antigravity") else owner
     with _SESSIONS_LOCK:
         if len(SESSIONS) >= MAX_SESSIONS:  # forget the oldest scopes that own no run
-            owned = {r.owner for r in RUNS.values()}
+            owned = {r.owner for r in list(RUNS.values())}
             for old in sorted((k for k in SESSIONS if k not in owned), key=lambda k: SESSIONS[k]["at"])[:64]:
                 SESSIONS.pop(old, None)
-        SESSIONS[owner_of(secret)] = {"session": session[:200], "at": time.time()}
+        SESSIONS[owner] = {
+            "session": session[:200],
+            "surface": surface,
+            "window_owner": window_owner,
+            "at": time.time(),
+        }
     return secret
 
 
 def mine(owner: str | None):
     """Runs a scope may see: the ones it owns. None means in-process callers (tests), which see every run;
     over HTTP there is no such caller."""
-    return [r for r in RUNS.values() if owner is None or r.owner == owner]
+    return [r for r in list(RUNS.values()) if owner is None or r.owner == owner]
 
 
 def decide(run: Run, body: dict, owner: str | None = None) -> tuple[int, dict]:
@@ -365,7 +393,14 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["agents"]:
             return self._reply(200, registry.doctor())
         if parts == ["coordination"]:
-            return self._reply(200, {"board": "on", "slm_mesh": MESH.state, "slm_mesh_note": MESH.reason})
+            return self._reply(200, {
+                "board": "on",
+                "slm_mesh": MESH.state,
+                "slm_mesh_note": MESH.reason,
+                "api": 2,
+                "version": __version__,
+                "active_runs": len(list(RUNS.values())),
+            })
         owner = self._owner()  # everything below is one session's own
         if owner is None:
             return
@@ -374,6 +409,52 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["inbox"]:
             items = [item for r in mine(owner) for item in r.summary()["pending"]]
             return self._reply(200, {"pending": sorted(items, key=lambda i: i["asked_at"])})
+        if parts == ["telemetry"]:
+            ws = query.get("workspace", [""])[0]
+            conv = query.get("conversation_id", [""])[0]
+            cwd = query.get("cwd", [""])[0]
+            snap = telemetry_service.build_snapshot(
+                [r.summary() for r in mine(owner)],
+                HOME,
+                owner_surface=_owner_surface(owner),
+                workspace=ws,
+                conversation_id=conv,
+                cwd=cwd,
+                slm_state=MESH.state,
+                slm_note=MESH.reason,
+            )
+            return self._reply(200, snap)
+        if parts == ["telemetry", "detail"]:
+            rid = query.get("run_id", [""])[0].strip()
+            after = max(0, int(query.get("after", ["0"])[0]))
+            ws = query.get("workspace", [""])[0]
+            conv = query.get("conversation_id", [""])[0]
+            if not rid:
+                return self._reply(400, {"error": "run_id is required"})
+            if rid in RUNS:
+                run = self._own_run(rid, owner)
+                if run is None:
+                    return
+                got = run.detail(after)
+                run_obj = {k: v for k, v in got.items() if k != "new_events"}
+                events = got.get("new_events") if isinstance(got.get("new_events"), list) else []
+                return self._reply(200, {
+                    "run": run_obj,
+                    "events": events,
+                    "partial": got.get("partial") or "",
+                    "after": after,
+                })
+            detail = telemetry_service.read_detail(
+                rid,
+                HOME,
+                owner_surface=_owner_surface(owner),
+                after=after,
+                workspace=ws,
+                conversation_id=conv,
+            )
+            if detail is None:
+                return self._reply(404, {"error": f"no telemetry detail for {rid}"})
+            return self._reply(200, detail)
         if len(parts) >= 2 and parts[0] == "runs" and (run := self._own_run(parts[1], owner)):
             if len(parts) == 2:
                 return self._reply(200, run.detail(int(query.get("after", ["0"])[0])))
@@ -417,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parts == ["sessions"]:
                 from .claude_peer import peer_id
-                key = register_session(str(body.get("session") or ""))
+                key = register_session(str(body.get("session") or ""), window_key=str(body.get("window_key") or ""))
                 return self._reply(200, {"key": key, "peer": peer_id(owner_of(key))})
             if parts == ["agents", "refresh"]:
                 registry.invalidate_doctor_cache()
@@ -431,6 +512,27 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[1] == "edit_check":
                     return self._reply(200, {"held": claude_peer.edit_conflicts(owner, str(body.get("path") or ""))})
                 return self._reply(200, claude_peer.perform(parts[1], body, wake, owner))
+            if len(parts) == 3 and parts[0] == "history" and parts[2] == "dismiss":
+                if _owner_surface(owner) != "antigravity":
+                    return self._reply(403, {"error": "history dismiss is only available on the Antigravity surface"})
+                rid = parts[1].strip()
+                live = RUNS.get(rid)
+                if live is not None and _not_yours(live, owner):
+                    return self._reply(404, {"error": f"no run {rid} in this session"})
+                meta = history.get_run_meta(HOME, rid)
+                if not meta or meta.get("owner_surface") != "antigravity" or meta.get("dismissed"):
+                    return self._reply(404, {"error": f"no archived run {rid}"})
+                row_ohash = str(meta.get("owner_hash") or "")
+                caller_ohash = _owner_window_hash(owner)
+                if row_ohash:
+                    if not caller_ohash or not _same(row_ohash, caller_ohash):
+                        return self._reply(403, {"error": "only the owning ModStage window can dismiss this run"})
+                else:
+                    # Legacy rows created before owner_hash tracking: only block if still running under another live bridge
+                    if meta.get("status") in ("starting", "running") and history._pid_alive(int(meta.get("bridge_pid") or 0)) and live is None:
+                        return self._reply(403, {"error": "cannot dismiss an active run owned by another session"})
+                history.dismiss_run(HOME, rid)
+                return self._reply(200, {"ok": "dismissed archived run"})
             if parts == ["runs"]:
                 images_from(body)  # refuse a bad path before starting anything
                 return self._reply(200, start_run(body, owner).summary())

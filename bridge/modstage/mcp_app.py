@@ -30,7 +30,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, antigravity_telemetry, history
+from . import __version__, antigravity_telemetry, history, telemetry_service
 
 URL = os.environ.get("MODSTAGE_URL", "http://127.0.0.1:47321")
 HOME = Path(os.environ.get("MODSTAGE_HOME", Path.home() / ".modstage"))
@@ -62,10 +62,16 @@ _MODULE_MTIMES: dict[str, int] = {}
 
 
 def _maybe_reload_live_modules() -> None:
-    """Hot-reload antigravity_telemetry and history when updated on disk so long-lived MCP processes never go stale."""
-    global antigravity_telemetry, history
+    """Dev-only hot reload (enabled solely when MODSTAGE_DEV=1); production relies on modstage.server."""
+    if os.environ.get("MODSTAGE_DEV") != "1":
+        return
+    global antigravity_telemetry, history, telemetry_service
     with _RELOAD_LOCK:
-        for mod_name, mod_obj in (("antigravity_telemetry", antigravity_telemetry), ("history", history)):
+        for mod_name, mod_obj in (
+            ("antigravity_telemetry", antigravity_telemetry),
+            ("history", history),
+            ("telemetry_service", telemetry_service),
+        ):
             src = getattr(mod_obj, "__file__", None)
             if not src:
                 continue
@@ -81,8 +87,10 @@ def _maybe_reload_live_modules() -> None:
                     reloaded = importlib.reload(mod_obj)
                     if mod_name == "antigravity_telemetry":
                         antigravity_telemetry = reloaded
-                    else:
+                    elif mod_name == "history":
                         history = reloaded
+                    else:
+                        telemetry_service = reloaded
                     _MODULE_MTIMES[mod_name] = mt
                 except Exception:
                     pass
@@ -218,38 +226,56 @@ class BridgeClient:
     def __init__(self, base_url: str = URL, label: str = ""):
         self.base_url = _validate_loopback_url(base_url)
         self.session_id = f"agy-{uuid.uuid4().hex[:12]}"
+        self.window_secret = secrets.token_hex(24)  # stays in memory only; binds history dismiss across bridge restarts
         self.label = label
         self.secret = ""
         self.peer = ""
         self.token = ""
+        self.upgrade_pending = False
+        self._upgrade_checked = False
         self._down_until = 0.0
         self._lock = threading.Lock()
 
     def ensure_bridge(self) -> None:
         status = self._probe_health()
         if status == "ok":
-            return
+            if not self._upgrade_checked:
+                self._upgrade_checked = True
+                try:
+                    self._load_token()
+                except RuntimeError:
+                    return
+                if not self._check_bridge_upgrade():
+                    return
+            else:
+                return
         if status == "legacy":
             _stop_pidfile_bridge(HOME)
         bridge_dir = REPO_ROOT / "bridge"
         if not (bridge_dir / "modstage").is_dir():
             bridge_dir = REPO_ROOT
         env = {**os.environ, "PYTHONPATH": str(bridge_dir)}
-        subprocess.Popen(
-            [sys.executable, "-m", "modstage.server"],
-            cwd=str(REPO_ROOT),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env=env,
-        )
+        HOME.mkdir(parents=True, exist_ok=True)
+        log_path = HOME / "bridge.log"
+        log_fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            subprocess.Popen(
+                [sys.executable, "-m", "modstage.server"],
+                cwd=str(REPO_ROOT),
+                stdin=subprocess.DEVNULL,
+                stdout=log_fd,
+                stderr=log_fd,
+                start_new_session=True,
+                env=env,
+            )
+        finally:
+            os.close(log_fd)
         deadline = time.time() + 6.0
         while time.time() < deadline:
             if self._health():
                 return
             time.sleep(0.15)
-        raise RuntimeError("ModStage bridge did not start on 127.0.0.1:47321")
+        raise RuntimeError(f"ModStage bridge did not start on 127.0.0.1:47321 (check {log_path})")
 
     def _probe_health(self) -> str:
         try:
@@ -269,10 +295,20 @@ class BridgeClient:
         return self._probe_health() == "ok"
 
     def restart_bridge(self) -> dict:
+        pid_path = HOME / "bridge.pid"
+        had_pid = pid_path.is_file()
         with self._lock:
             self._down_until = 0.0
             self.secret = ""
-        _stop_pidfile_bridge(HOME)
+            self.upgrade_pending = False
+        stopped = _stop_pidfile_bridge(HOME)
+        if had_pid and not stopped:
+            try:
+                old_pid = int(pid_path.read_text(encoding="utf-8").strip())
+                os.kill(old_pid, 0)
+                return {"error": f"ModStage bridge (PID {old_pid}) did not stop cleanly; retry or stop it manually."}
+            except (OSError, ValueError):
+                pass
         self.ensure_session()
         return {"ok": True, "restarted": True, "peer": self.peer}
 
@@ -282,6 +318,30 @@ class BridgeClient:
             raise RuntimeError(f"ModStage token missing at {tok_path}")
         self.token = tok_path.read_text(encoding="utf-8").strip()
         return self.token
+
+    def _check_bridge_upgrade(self) -> bool:
+        """Return True if an older idle bridge (api < 2) was safely stopped for automatic upgrade."""
+        try:
+            req = urllib.request.Request(
+                f"{self.base_url}/coordination",
+                method="GET",
+                headers={"X-ModStage-Token": self.token},
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                data = json.loads(resp.read() or b"{}")
+        except (OSError, ValueError):
+            return False
+        if not isinstance(data, dict) or data.get("board") != "on":
+            return False
+        api_ver = int(data.get("api") or 1)
+        if api_ver >= 2:
+            self.upgrade_pending = False
+            return False
+        active_runs = int(data.get("active_runs") or 0)
+        if active_runs == 0 and _stop_pidfile_bridge(HOME):
+            return True
+        self.upgrade_pending = True
+        return False
 
     def ensure_session(self) -> None:
         with self._lock:
@@ -295,7 +355,7 @@ class BridgeClient:
                 self._load_token()
                 req = urllib.request.Request(
                     f"{self.base_url}/sessions",
-                    data=json.dumps({"session": self.session_id}).encode(),
+                    data=json.dumps({"session": self.session_id, "window_key": self.window_secret}).encode(),
                     method="POST",
                     headers={"X-ModStage-Token": self.token, "Content-Type": "application/json"},
                 )
@@ -363,6 +423,7 @@ class SessionPool:
         self._last_cwd: str = ""
         self._run_owners: dict[str, str] = {}
         self._run_convs: dict[str, str] = {}
+        self._convs_hydrated: bool = False
         self._lock = threading.Lock()
 
     def track_cwd(self, cwd: str | None, allow_home: bool = False) -> str:
@@ -412,14 +473,30 @@ class SessionPool:
                 while len(self._run_convs) > _MAX_RUN_ENTRIES:
                     self._run_convs.pop(next(iter(self._run_convs)), None)
 
-    def allow_run(self, run_id: str, conv_id: str = "") -> bool:
+    def _hydrate_convs(self) -> None:
+        if self._convs_hydrated:
+            return
+        self._convs_hydrated = True
+        try:
+            persisted = history.list_conv_owners(HOME)
+            for rid, hsid in persisted.items():
+                self._run_convs.setdefault(rid, hsid)
+        except Exception:
+            pass
+
+    def allow_run(self, run_id: str, conv_id: str = "", *, strict: bool = False) -> bool:
         rid = str(run_id or "").strip()
         if not rid:
             return False
         with self._lock:
+            self._hydrate_convs()
             owner_conv = self._run_convs.get(rid, "")
-        if not owner_conv or not conv_id or conv_id == "__all__":
+        if not owner_conv:
             return True
+        if conv_id == "__all__" and not strict:
+            return True
+        if not conv_id:
+            return not strict
         return owner_conv == conv_id
 
     def for_run(self, run_id: str, cwd: str | None = None) -> BridgeClient:
@@ -447,97 +524,7 @@ def panel_html() -> str:
 
 def _usage_totals(runs: list[dict]) -> dict:
     """Compute canonical inclusive token, cache-hit %, context, and per-model breakdowns."""
-    tot_in = 0
-    tot_cached = 0
-    tot_out = 0
-    tot_reason = 0
-    win_ctx_used = 0
-    win_ctx_size = 0
-    peak_ctx_pct: float | None = None
-    known_costs: list[float] = []
-    by_model: dict[tuple[str, str], dict] = {}
-
-    for r in runs:
-        u = r.get("usage") or {}
-        r_cached = max(0, int(u.get("cached") or 0))
-        r_input = max(r_cached, int(u.get("input") or 0))
-        r_uncached = max(0, r_input - r_cached)
-        r_out = max(0, int(u.get("output") or 0))
-        r_reason = max(0, int(u.get("reasoning") or 0))
-        r_ctx_used = max(0, int(u.get("context_used") or 0))
-        r_ctx_win = int(u.get("context_window") or 0) or None
-        r_cost = u.get("cost_usd")
-
-        tot_in += r_input
-        tot_cached += r_cached
-        tot_out += r_out
-        tot_reason += r_reason
-        if r_ctx_win:
-            win_ctx_used += r_ctx_used
-            win_ctx_size += r_ctx_win
-            pct = round(min(100.0, 100.0 * r_ctx_used / r_ctx_win), 1)
-            peak_ctx_pct = pct if peak_ctx_pct is None else max(peak_ctx_pct, pct)
-        if r_cost is not None:
-            known_costs.append(float(r_cost))
-
-        eng = str(r.get("engine") or "unknown")
-        mdl = str(r.get("model") or "default")
-        key = (eng, mdl)
-        row = by_model.get(key)
-        if row is None:
-            row = {
-                "engine": eng,
-                "name": str(r.get("name") or eng),
-                "color": r.get("color") or "#8E9AAF",
-                "model": mdl,
-                "runs": 0,
-                "input": 0,
-                "cached": 0,
-                "uncached": 0,
-                "output": 0,
-                "reasoning": 0,
-                "context_used": 0,
-                "context_window": r_ctx_win,
-                "cost_usd": 0.0,
-                "_has_cost": False,
-            }
-            by_model[key] = row
-        row["runs"] += 1
-        row["input"] += r_input
-        row["cached"] += r_cached
-        row["uncached"] += r_uncached
-        row["output"] += r_out
-        row["reasoning"] += r_reason
-        if r_ctx_win:
-            row["context_used"] = max(row["context_used"], r_ctx_used)
-            row["context_window"] = max(row["context_window"] or 0, r_ctx_win)
-        if r_cost is not None:
-            row["cost_usd"] = round(row["cost_usd"] + float(r_cost), 4)
-            row["_has_cost"] = True
-
-    per_model = []
-    for row in by_model.values():
-        has_cost = row.pop("_has_cost")
-        if not has_cost:
-            row["cost_usd"] = None
-        row["cache_hit_pct"] = round(100.0 * row["cached"] / row["input"], 1) if row["input"] > 0 else None
-        per_model.append(row)
-
-    cache_hit_pct = round(100.0 * tot_cached / tot_in, 1) if tot_in > 0 else None
-    return {
-        "input": tot_in,
-        "uncached": max(0, tot_in - tot_cached),
-        "cached": tot_cached,
-        "output": tot_out,
-        "reasoning": tot_reason,
-        "cache_hit_pct": cache_hit_pct,
-        "context_used": win_ctx_used,
-        "context_window": win_ctx_size or None,
-        "peak_context_pct": peak_ctx_pct,
-        "cost_usd": round(sum(known_costs), 4) if known_costs else None,
-        "cost_complete": bool(runs) and len(known_costs) == len(runs),
-        "per_model": per_model,
-    }
+    return telemetry_service.usage_totals(runs)
 
 
 def _is_forbidden_cwd(path: str) -> bool:
@@ -553,10 +540,7 @@ def _is_forbidden_cwd(path: str) -> bool:
 
 def _in_workspace(run_cwd: str | None, norm_ws: str) -> bool:
     """True when run_cwd is norm_ws or a subfolder beneath it."""
-    if not norm_ws:
-        return True
-    rc = _norm_cwd(run_cwd)
-    return bool(rc) and (rc == norm_ws or rc.startswith(norm_ws + os.sep))
+    return telemetry_service.in_workspace(run_cwd, norm_ws)
 
 
 def _scope_runs(
@@ -566,33 +550,7 @@ def _scope_runs(
     host_session: dict,
 ) -> tuple[list[dict], list[dict], str, str, str]:
     """Filter runs strictly by Workspace (including subfolders) -> Session hierarchy and annotate child_runs."""
-    ws_runs = [r for r in all_runs if _in_workspace(r.get("cwd"), norm_ws)] if norm_ws else list(all_runs)
-    req_conv = str(conversation_id or "").strip()
-    active_host_id = str(host_session.get("conversation_id") or "") if host_session.get("available") else ""
-
-    counts: dict[str, int] = {}
-    for r in ws_runs:
-        hsid = str(r.get("host_session_id") or "").strip()
-        if hsid:
-            counts[hsid] = counts.get(hsid, 0) + 1
-    for rs in host_session.get("recent_sessions") or []:
-        if isinstance(rs, dict) and rs.get("id"):
-            rs["child_runs"] = int(counts.get(str(rs["id"]), 0))
-
-    if req_conv == "__all__":
-        scoped_runs = ws_runs
-        session_mode = "all"
-    elif req_conv:
-        scoped_runs = [r for r in ws_runs if str(r.get("host_session_id") or "") == req_conv]
-        session_mode = "pinned"
-    elif active_host_id:
-        scoped_runs = [r for r in ws_runs if str(r.get("host_session_id") or "") in (active_host_id, "")]
-        session_mode = "auto"
-    else:
-        scoped_runs = ws_runs
-        session_mode = "auto"
-
-    return ws_runs, scoped_runs, active_host_id, session_mode, req_conv
+    return telemetry_service.scope_runs(all_runs, norm_ws, conversation_id, host_session)
 
 
 def collect_telemetry(
@@ -605,48 +563,15 @@ def collect_telemetry(
     host_session: dict | None = None,
     scope_meta: dict | None = None,
 ) -> dict:
-    """Zero-token local environment & aggregate child-CLI run telemetry."""
-    rule_files: list[Path] = []
-    if cwd:
-        root = Path(cwd)
-        for name in ("GEMINI.md", "CLAUDE.md", "AGENTS.md"):
-            p = root / name
-            if p.is_file():
-                rule_files.append(p)
-        for sub in (root / ".agents" / "rules", root / ".claude" / "rules"):
-            if sub.is_dir():
-                rule_files.extend(sorted(x for x in sub.glob("*.md") if x.is_file()))
-    rule_bytes = 0
-    for rf in rule_files:
-        try:
-            rule_bytes += rf.stat().st_size
-        except OSError:
-            pass
-
-    mcp_names: list[str] = []
-    mcp_cfg = GEMINI_CFG / "mcp_config.json"
-    if mcp_cfg.is_file():
-        try:
-            data = json.loads(mcp_cfg.read_text(encoding="utf-8"))
-            mcp_names = sorted((data.get("mcpServers") or {}).keys())
-        except (OSError, ValueError):
-            pass
-
-    plugins_dir = GEMINI_CFG / "plugins"
-    plugin_names = sorted(p.name for p in plugins_dir.iterdir() if p.is_dir()) if plugins_dir.is_dir() else []
-
-    skills_dir = GEMINI_CFG / "skills"
-    skill_count = sum(1 for p in skills_dir.iterdir() if p.is_dir()) if skills_dir.is_dir() else 0
-
+    """Zero-token local environment & aggregate child-CLI run telemetry (delegated to telemetry_service)."""
     coord = client.call("GET", "/coordination")
-    slm = {}
+    slm_state = ""
+    slm_note = ""
     if isinstance(coord, dict) and not coord.get("error"):
-        state = coord.get("slm_mesh") or (coord.get("slm") or {}).get("state")
-        note = coord.get("slm_mesh_note") or (coord.get("slm") or {}).get("note")
-        if state:
-            slm = {"state": state, "note": note or ""}
-
-    agg = _usage_totals(runs)
+        slm_state = str(coord.get("slm_mesh") or (coord.get("slm") or {}).get("state") or "")
+        slm_note = str(coord.get("slm_mesh_note") or (coord.get("slm") or {}).get("note") or "")
+    env = telemetry_service.collect_environment(cwd, gemini_cfg=GEMINI_CFG, slm_state=slm_state, slm_note=slm_note)
+    agg = telemetry_service.usage_totals(runs)
     per_model = agg.pop("per_model")
     if host_session is None:
         host_session = antigravity_telemetry.collect_host_telemetry(scope_workspace, conversation_id=conversation_id)
@@ -654,16 +579,7 @@ def collect_telemetry(
     return {
         "scope": scope,
         "host_session": host_session,
-        "instructions": {
-            "count": len(rule_files),
-            "files": [p.name for p in rule_files[:12]],
-            "bytes": rule_bytes,
-            "est_tokens": rule_bytes // 4,
-        },
-        "mcp_servers": {"count": len(mcp_names), "names": mcp_names[:20]},
-        "plugins": {"count": len(plugin_names), "names": plugin_names[:20]},
-        "skills": {"count": skill_count},
-        "slm": slm,
+        **env,
         "aggregate": agg,
         "per_model": per_model,
     }
@@ -673,13 +589,28 @@ def _merge_archived_runs(live_runs: list[dict], client) -> list[dict]:
     """Merge persisted Antigravity-scoped runs from runs_history.db (never exposing Claude-only runs)."""
     if not isinstance(client, BridgeClient):
         return list(live_runs)
-    archived = history.list_runs(HOME, antigravity_only=True)
-    if not archived:
-        return list(live_runs)
-    live_ids = {str(r.get("id") or "") for r in live_runs}
-    merged = [r for r in archived if str(r.get("id") or "") not in live_ids]
-    merged.extend(live_runs)
-    return merged
+    return telemetry_service.merge_surface_runs(live_runs, HOME, owner_surface="antigravity", merge_history=True)
+
+
+def _query_server_telemetry(
+    client,
+    workspace: str,
+    conversation_id: str,
+    cwd: str,
+) -> dict | None:
+    """Fetch unified telemetry snapshot from modstage.server's single telemetry layer."""
+    params = {}
+    if workspace:
+        params["workspace"] = workspace
+    if conversation_id:
+        params["conversation_id"] = conversation_id
+    if cwd:
+        params["cwd"] = cwd
+    qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+    res = client.call("GET", f"/telemetry{qs}")
+    if isinstance(res, dict) and not res.get("error") and isinstance(res.get("telemetry"), dict):
+        return res
+    return None
 
 
 def build_state(
@@ -691,44 +622,70 @@ def build_state(
 ) -> dict:
     _maybe_reload_live_modules()
     client = POOL.for_cwd(None)
+    norm_ws = _norm_cwd(workspace) if workspace else ""
+    req_conv_raw = str(conversation_id or "").strip()
+    req_cwd = _norm_cwd(cwd) if cwd else ""
+
     agents_res = client.call("GET", "/agents")
+    used_server_telemetry = False
+    snap: dict | None = None
     if agents_res.get("error"):
         bridge_error = str(agents_res.get("error"))
         agents = []
         live_runs = []
-        runs_res = {}
     else:
-        runs_res = client.call("GET", "/runs")
-        bridge_error = str(runs_res.get("error") or "")
         agents = agents_res.get("agents") or []
-        live_runs = runs_res.get("runs") or []
-
-    all_runs = _merge_archived_runs(live_runs, client)
-
-    norm_ws = _norm_cwd(workspace) if workspace else ""
-    scope_label = (Path(norm_ws).name or norm_ws) if norm_ws else "All workspaces"
-    req_conv_raw = str(conversation_id or "").strip()
-    host_session = antigravity_telemetry.collect_host_telemetry(norm_ws, conversation_id=req_conv_raw)
-    ws_runs, scoped_runs, active_host_id, session_mode, req_conv = _scope_runs(
-        all_runs, norm_ws, req_conv_raw, host_session,
-    )
-
-    if host_session.get("available"):
-        if session_mode == "all":
-            recent_ids = [
-                str(rs.get("id") or "")
-                for rs in (host_session.get("recent_sessions") or [])
-                if isinstance(rs, dict) and rs.get("id")
-            ]
-            host_subagents = antigravity_telemetry.collect_subagents_for_sessions(
-                recent_ids, workspace=norm_ws, limit=60
-            )
+        snap = _query_server_telemetry(client, norm_ws, req_conv_raw, req_cwd)
+        if snap is not None:
+            used_server_telemetry = True
+            bridge_error = ""
+            live_runs = []
         else:
-            host_subagents = list(host_session.get("subagent_runs") or [])
-    else:
-        host_subagents = []
-    sub_by_id = {str(s.get("id") or ""): s for s in host_subagents if s.get("id")}
+            runs_res = client.call("GET", "/runs")
+            bridge_error = str(runs_res.get("error") or "")
+            live_runs = runs_res.get("runs") or []
 
+    if snap is not None:
+        all_runs = snap.get("runs") or []
+        scoped_runs = snap.get("scoped_runs") or []
+        host_subagents = snap.get("host_subagents") or []
+        active_host_id = str(snap.get("active_session_id") or "")
+        req_conv = str(snap.get("selected_session_id") or "")
+        telemetry = snap.get("telemetry") or {}
+        host_session = telemetry.get("host_session") or {}
+        snap_cwd = str(snap.get("cwd") or "")
+    else:
+        coord = {} if bridge_error else client.call("GET", "/coordination")
+        slm_state = ""
+        slm_note = ""
+        if isinstance(coord, dict) and not coord.get("error"):
+            slm_state = str(coord.get("slm_mesh") or (coord.get("slm") or {}).get("state") or "")
+            slm_note = str(coord.get("slm_mesh_note") or (coord.get("slm") or {}).get("note") or "")
+        local_snap = telemetry_service.build_snapshot(
+            live_runs,
+            HOME,
+            owner_surface="antigravity",
+            workspace=norm_ws,
+            conversation_id=req_conv_raw,
+            cwd=req_cwd,
+            default_cwd=POOL.default_cwd(cwd),
+            gemini_cfg=GEMINI_CFG,
+            slm_state=slm_state,
+            slm_note=slm_note,
+            merge_history=isinstance(client, BridgeClient),
+            host_telemetry_fn=antigravity_telemetry.collect_host_telemetry,
+            subagents_for_sessions_fn=antigravity_telemetry.collect_subagents_for_sessions,
+        )
+        all_runs = local_snap["runs"]
+        scoped_runs = local_snap["scoped_runs"]
+        host_subagents = local_snap["host_subagents"]
+        active_host_id = local_snap["active_session_id"]
+        req_conv = local_snap["selected_session_id"]
+        telemetry = local_snap["telemetry"]
+        host_session = telemetry.get("host_session") or {}
+        snap_cwd = local_snap["cwd"]
+
+    sub_by_id = {str(s.get("id") or ""): s for s in host_subagents if s.get("id")}
     scoped_ids = {str(r.get("id") or "") for r in scoped_runs}
     archived_ids = {str(r.get("id") or "") for r in scoped_runs if r.get("archived")}
     if run_id and run_id in sub_by_id:
@@ -737,10 +694,13 @@ def build_state(
         target_id = run_id
     elif scoped_runs:
         target_id = scoped_runs[-1]["id"]
+    elif host_subagents:
+        running_sub = next((s for s in host_subagents if s.get("status") in ("running", "starting")), None)
+        target_id = str((running_sub or host_subagents[0]).get("id") or "")
     else:
         target_id = ""
     host_ws = str(host_session.get("workspace") or "") if host_session.get("available") else ""
-    work_cwd = norm_ws or host_ws or POOL.default_cwd(cwd) or (POOL.run_cwd(target_id) if target_id else "")
+    work_cwd = norm_ws or snap_cwd or host_ws or POOL.default_cwd(cwd) or (POOL.run_cwd(target_id) if target_id else "")
 
     all_inbox = [] if bridge_error else ((client.call("GET", "/inbox")).get("pending") or [])
     scoped_inbox = [p for p in all_inbox if str(p.get("run_id") or "") in scoped_ids]
@@ -750,7 +710,17 @@ def build_state(
     detail = None
     if target_id:
         after = max(0, _safe_int(after_seq, 0))
-        if target_id in sub_by_id:
+        if used_server_telemetry:
+            q = urllib.parse.urlencode({
+                "run_id": target_id,
+                "after": after,
+                **({"workspace": norm_ws} if norm_ws else {}),
+                **({"conversation_id": req_conv} if req_conv else {}),
+            })
+            got = client.call("GET", f"/telemetry/detail?{q}")
+            if isinstance(got, dict) and not got.get("error") and isinstance(got.get("run"), dict):
+                detail = got
+        elif target_id in sub_by_id:
             detail = antigravity_telemetry.collect_subagent_detail(sub_by_id[target_id], after=after)
         elif target_id in archived_ids:
             detail = history.read_run_detail(HOME, target_id, after=after)
@@ -770,22 +740,11 @@ def build_state(
                     "after": after,
                 }
 
-    scope_meta = {
-        "workspace": norm_ws,
-        "label": scope_label,
-        "session_id": active_host_id if session_mode != "all" else "",
-        "selected_session_id": req_conv,
-        "session_title": str(host_session.get("title") or "") if host_session.get("available") else "",
-        "session_mode": session_mode,
-        "run_count": len(scoped_runs),
-        "workspace_run_count": len(ws_runs),
-        "subagent_count": len(host_subagents),
-    }
-
     return {
         "cwd": work_cwd,
         "workspace": norm_ws,
         "bridge_error": bridge_error,
+        "bridge_upgrade_pending": bool(getattr(client, "upgrade_pending", False)),
         "active_session_id": active_host_id,
         "selected_session_id": req_conv,
         "session_peer": client.peer,
@@ -799,16 +758,7 @@ def build_state(
         "scoped_inbox": scoped_inbox,
         "board": board if isinstance(board, dict) and not board.get("error") else {},
         "detail": detail,
-        "telemetry": collect_telemetry(
-            work_cwd,
-            scoped_runs,
-            client,
-            scope_workspace=norm_ws,
-            scope_label=scope_label,
-            conversation_id=req_conv,
-            host_session=host_session,
-            scope_meta=scope_meta,
-        ),
+        "telemetry": telemetry,
     }
 
 
@@ -967,15 +917,23 @@ def _tools() -> list[dict]:
     ]
 
 
-def _caller_conv(cwd: str | None, run_id: str = "") -> str:
-    work = _norm_cwd(cwd) if cwd else (POOL.run_cwd(run_id) if run_id else "")
+def _caller_conv(meta_conv: str = "") -> str:
+    """Derive caller conversation from host _meta if provided, else pinned host workspace (never model-supplied cwd)."""
+    if meta_conv and meta_conv != "__all__":
+        return meta_conv.strip()
+    env_ws = _norm_cwd(os.environ.get("ANTIGRAVITY_WORKSPACE")) if os.environ.get("ANTIGRAVITY_WORKSPACE") else ""
+    work = env_ws or POOL.default_cwd(None)
     return antigravity_telemetry.active_conversation_id(work) if work else antigravity_telemetry.active_conversation_id("")
 
 
-def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
+def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict | None = None) -> dict:
     if name in _APP_MUTATIONS and _trusted_surface not in ("web", "tui"):
         if not valid_ui_nonce(str(args.get("_nonce") or "")):
             return {"content": [{"type": "text", "text": f"Refused: {name} requires a valid UI nonce"}], "isError": True}
+
+    meta_conv = ""
+    if isinstance(_meta, dict):
+        meta_conv = str(_meta.get("conversation_id") or _meta.get("conversationId") or "").strip()
 
     if name in ("open_modstage", "app_state"):
         state = build_state(
@@ -993,24 +951,35 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
     if name == "app_telemetry":
         ws = _norm_cwd(args.get("workspace")) if args.get("workspace") else ""
         work_cwd = ws or _norm_cwd(args.get("cwd")) or POOL.default_cwd(None)
-        client = POOL.for_cwd(work_cwd or None)
-        live_runs = (client.call("GET", "/runs")).get("runs") or []
-        runs = _merge_archived_runs(live_runs, client)
         req_conv = str(args.get("conversation_id") or "").strip()
-        hs = antigravity_telemetry.collect_host_telemetry(ws, conversation_id=req_conv)
-        ws_runs, scoped, active_host_id, session_mode, req_conv = _scope_runs(runs, ws, req_conv, hs)
-        label = Path(ws).name if ws else "All workspaces"
-        scope_meta = {
-            "workspace": ws,
-            "label": label,
-            "session_id": active_host_id if session_mode != "all" else "",
-            "selected_session_id": req_conv,
-            "session_title": str(hs.get("title") or "") if hs.get("available") else "",
-            "session_mode": session_mode,
-            "run_count": len(scoped),
-            "workspace_run_count": len(ws_runs),
-        }
-        tel = collect_telemetry(work_cwd, scoped, client, scope_workspace=ws, scope_label=label, conversation_id=req_conv, host_session=hs, scope_meta=scope_meta)
+        client = POOL.for_cwd(work_cwd or None)
+        snap = _query_server_telemetry(client, ws, req_conv, work_cwd)
+        if snap is not None:
+            tel = snap["telemetry"]
+        else:
+            live_runs = (client.call("GET", "/runs")).get("runs") or []
+            coord = client.call("GET", "/coordination")
+            slm_state = ""
+            slm_note = ""
+            if isinstance(coord, dict) and not coord.get("error"):
+                slm_state = str(coord.get("slm_mesh") or (coord.get("slm") or {}).get("state") or "")
+                slm_note = str(coord.get("slm_mesh_note") or (coord.get("slm") or {}).get("note") or "")
+            local_snap = telemetry_service.build_snapshot(
+                live_runs,
+                HOME,
+                owner_surface="antigravity",
+                workspace=ws,
+                conversation_id=req_conv,
+                cwd=work_cwd,
+                default_cwd=POOL.default_cwd(None),
+                gemini_cfg=GEMINI_CFG,
+                slm_state=slm_state,
+                slm_note=slm_note,
+                merge_history=isinstance(client, BridgeClient),
+                host_telemetry_fn=antigravity_telemetry.collect_host_telemetry,
+                subagents_for_sessions_fn=antigravity_telemetry.collect_subagents_for_sessions,
+            )
+            tel = local_snap["telemetry"]
         return {"content": [{"type": "text", "text": json.dumps(tel)}], "structuredContent": tel, "isError": False}
     if name == "app_refresh_agents":
         out = POOL.for_cwd(args.get("cwd")).call("POST", "/agents/refresh", {})
@@ -1036,10 +1005,13 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
         if _is_forbidden_cwd(work_cwd):
             return {"content": [{"type": "text", "text": f"Refused: {work_cwd} cannot be /, $HOME, or the plugin folder"}], "isError": True}
         # C2: Never trust model-supplied host_session_id on stage_start
-        host_sid = str(args.get("host_session_id") or "").strip() if name == "app_start" else ""
+        host_sid = str(args.get("host_session_id") or "").strip() if name == "app_start" else meta_conv
         if not host_sid or host_sid == "__all__":
             host_sid = antigravity_telemetry.active_conversation_id(work_cwd)
         client = POOL.for_cwd(work_cwd)
+        if not host_sid:
+            # Ensure runs launched in folders with no matching Antigravity conversation still persist in history
+            host_sid = f"agy-window:{getattr(client, 'session_id', 'local')}"
         out = client.call("POST", "/runs", {
             "engine": args.get("engine"),
             "prompt": args.get("prompt"),
@@ -1056,9 +1028,9 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
             POOL.remember_run(str(out["id"]), work_cwd, host_sid)
     elif name == "stage_status":
         rid = args.get("run_id")
-        conv = _caller_conv(args.get("cwd"), str(rid or ""))
+        conv = _caller_conv(meta_conv)
         if rid:
-            if not POOL.allow_run(str(rid), conv):
+            if not POOL.allow_run(str(rid), conv, strict=True):
                 return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
             out = POOL.for_run(str(rid), args.get("cwd")).call("GET", f"/runs/{urllib.parse.quote(str(rid))}?after=0")
             if not out.get("error"):
@@ -1081,11 +1053,11 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
         else:
             out = POOL.for_cwd(args.get("cwd")).call("GET", "/runs")
             if isinstance(out.get("runs"), list):
-                out["runs"] = _strip_approval_ids([r for r in out["runs"] if POOL.allow_run(str(r.get("id") or ""), conv)])
+                out["runs"] = _strip_approval_ids([r for r in out["runs"] if POOL.allow_run(str(r.get("id") or ""), conv, strict=True)])
     elif name == "stage_wait":
         rid = str(args.get("run_id") or "")
-        conv = _caller_conv(args.get("cwd"), rid)
-        if not POOL.allow_run(rid, conv):
+        conv = _caller_conv(meta_conv)
+        if not POOL.allow_run(rid, conv, strict=True):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         try:
             raw_t = float(args.get("timeout_s") if args.get("timeout_s") is not None else 60)
@@ -1109,8 +1081,9 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
                 return {"content": [{"type": "text", "text": "\n".join(parts)}], "structuredContent": out, "isError": False}
     elif name in ("stage_send", "app_send"):
         rid = str(args.get("run_id") or "")
-        conv = _caller_conv(args.get("cwd"), rid) if name == "stage_send" else str(args.get("conversation_id") or "")
-        if not POOL.allow_run(rid, conv):
+        is_model = name == "stage_send"
+        conv = _caller_conv(meta_conv) if is_model else str(args.get("conversation_id") or "")
+        if not POOL.allow_run(rid, conv, strict=is_model):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/send", {
             "text": args.get("text", ""),
@@ -1128,20 +1101,29 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "") -> dict:
         })
     elif name in ("stage_interrupt", "app_interrupt"):
         rid = str(args.get("run_id") or "")
-        conv = _caller_conv(args.get("cwd"), rid) if name == "stage_interrupt" else str(args.get("conversation_id") or "")
-        if not POOL.allow_run(rid, conv):
+        is_model = name == "stage_interrupt"
+        conv = _caller_conv(meta_conv) if is_model else str(args.get("conversation_id") or "")
+        if not POOL.allow_run(rid, conv, strict=is_model):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/interrupt", {})
     elif name in ("stage_close", "app_close"):
         rid = str(args.get("run_id") or "")
-        conv = _caller_conv(args.get("cwd"), rid) if name == "stage_close" else str(args.get("conversation_id") or "")
-        if not POOL.allow_run(rid, conv):
+        is_model = name == "stage_close"
+        conv = _caller_conv(meta_conv) if is_model else str(args.get("conversation_id") or "")
+        if not POOL.allow_run(rid, conv, strict=is_model):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
-        out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/close", {})
+        client = POOL.for_run(rid, args.get("cwd"))
+        out = client.call("POST", f"/runs/{urllib.parse.quote(rid)}/close", {})
         if name == "app_close":
-            history.dismiss_run(HOME, rid)
+            dismiss_res = client.call("POST", f"/history/{urllib.parse.quote(rid)}/dismiss", {})
             if out.get("error") and "no run" in str(out.get("error")).lower():
-                out = {"ok": "dismissed archived run"}
+                d_err = str(dismiss_res.get("error") or "").lower()
+                if not d_err:
+                    out = dismiss_res or {"ok": "dismissed archived run"}
+                elif (not isinstance(client, BridgeClient)) or ("not found" in d_err):
+                    # Backwards-compatible fallback when attached to a pre-api-2 bridge without /history/<rid>/dismiss
+                    history.dismiss_run(HOME, rid)
+                    out = {"ok": "dismissed archived run"}
     elif name == "stage_board":
         raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""
@@ -1195,7 +1177,11 @@ def _send(msg: dict) -> None:
 
 def _dispatch_tool(mid, params: dict) -> None:
     try:
-        res = handle_tool(str(params.get("name", "")), params.get("arguments") or {})
+        res = handle_tool(
+            str(params.get("name", "")),
+            params.get("arguments") or {},
+            _meta=params.get("_meta") if isinstance(params.get("_meta"), dict) else None,
+        )
     except Exception as exc:
         res = {"content": [{"type": "text", "text": f"internal error: {exc}"}], "isError": True}
     _send({"jsonrpc": "2.0", "id": mid, "result": res})

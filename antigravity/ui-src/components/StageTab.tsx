@@ -78,6 +78,7 @@ export function StageTab({
   const [starting, setStarting] = useState<boolean>(false);
   const [refreshingModels, setRefreshingModels] = useState<boolean>(false);
   const [decidingId, setDecidingId] = useState<string>('');
+  const [confirmCloseId, setConfirmCloseId] = useState<string>('');
 
   useEffect(() => {
     setCwdDraft('');
@@ -382,14 +383,44 @@ export function StageTab({
                   <span class="ws-tag">{wsName}</span>
                   <span class="muted">{r.elapsed_s}s</span>
                 </button>
-                <button
-                  type="button"
-                  class="run-close"
-                  aria-label={`Close ${r.name || r.engine} run`}
-                  onClick={() => void onCloseRun(r.id)}
-                >
-                  ×
-                </button>
+                {isRun && confirmCloseId === r.id ? (
+                  <span class="row" style="gap:3px">
+                    <button
+                      type="button"
+                      class="btn danger sm"
+                      style="padding:1px 5px;font-size:10px"
+                      onClick={() => {
+                        setConfirmCloseId('');
+                        void onCloseRun(r.id);
+                      }}
+                    >
+                      Stop?
+                    </button>
+                    <button
+                      type="button"
+                      class="run-close"
+                      aria-label="Cancel close"
+                      onClick={() => setConfirmCloseId('')}
+                    >
+                      ↩
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    class="run-close"
+                    aria-label={`Close ${r.name || r.engine} run`}
+                    onClick={() => {
+                      if (isRun) {
+                        setConfirmCloseId(r.id);
+                      } else {
+                        void onCloseRun(r.id);
+                      }
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
               </div>
             );
           })}

@@ -45,7 +45,7 @@ All three surfaces connect to the same zero-dependency Python 3.10+ bridge (`127
 2. **Claude Code Mod** — Runs natively inside Claude Code (`hooks/`, `.claude-plugin/plugin.json`) with a status band above your prompt, tabbed panel, `($, e, next)` mod architecture, and per-session ownership isolation.
 3. **Standalone Browser &amp; Terminal CLI** — Run `PYTHONPATH=bridge python3 -m modstage.cli ui` for the exact same Preact web panel on `127.0.0.1` (protected by a one-time launch link exchanged for an `HttpOnly` cookie), or `PYTHONPATH=bridge python3 -m modstage.cli watch` for a standard-library `curses` terminal TUI (which automatically attaches to a live `ui` server via `0600 ~/.modstage/ui.json`).
 
-> **Session Isolation Note:** Each surface—a Claude Code session, an Antigravity window, `modstage-cli ui`, and standalone `watch`—runs as its own bridge session. Within Antigravity, runs are also scoped by a per-conversation allowlist (`host_session_id`).
+> **Session Isolation Note:** Each live surface—a Claude Code session, an Antigravity window, `modstage-cli ui`, and standalone `watch`—registers its own bridge session secret (`X-ModStage-Session`). Live-run control, approvals, and history dismissal are bound to in-memory session/window secrets (with `modstage-cli watch` attaching read-only over `0600 ~/.modstage/ui.json`). Within Antigravity, model-callable `stage_*` tools also enforce a persisted per-conversation allowlist (`host_session_id`), while host telemetry and Antigravity subagent views are served from the single telemetry layer inside `modstage.server`.
 
 ## Roadmap
 

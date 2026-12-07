@@ -64,6 +64,7 @@ def _connect(base_dir: Path) -> sqlite3.Connection:
                 bridge_pid INTEGER NOT NULL DEFAULT 0,
                 bridge_boot_id TEXT NOT NULL DEFAULT '',
                 owner_surface TEXT NOT NULL DEFAULT 'claude',
+                owner_hash TEXT NOT NULL DEFAULT '',
                 updated_at REAL NOT NULL DEFAULT 0
             )
             """
@@ -76,6 +77,8 @@ def _connect(base_dir: Path) -> sqlite3.Connection:
         if "owner_surface" not in cols:
             con.execute("ALTER TABLE runs_history ADD COLUMN owner_surface TEXT NOT NULL DEFAULT 'claude'")
             con.execute("UPDATE runs_history SET owner_surface = 'antigravity' WHERE COALESCE(host_session_id, '') != ''")
+        if "owner_hash" not in cols:
+            con.execute("ALTER TABLE runs_history ADD COLUMN owner_hash TEXT NOT NULL DEFAULT ''")
         con.execute(
             "CREATE INDEX IF NOT EXISTS idx_runs_history_updated ON runs_history(updated_at DESC)"
         )
@@ -87,14 +90,23 @@ def _connect(base_dir: Path) -> sqlite3.Connection:
     return con
 
 
-def save_run(base_dir: Path, summary: dict, final_text: str = "", owner_surface: str = "") -> None:
+def save_run(
+    base_dir: Path,
+    summary: dict,
+    final_text: str = "",
+    owner_surface: str = "",
+    owner_hash: str = "",
+) -> None:
     """Upsert a run summary snapshot into runs_history.db."""
     rid = str(summary.get("id") or "").strip()
     if not rid:
         return
     now = time.time()
     usage_json = json.dumps(summary.get("usage") or {})
-    surface = owner_surface or ("antigravity" if str(summary.get("host_session_id") or "").strip() else "claude")
+    surface = owner_surface if owner_surface in ("antigravity", "claude") else (
+        "antigravity" if str(summary.get("host_session_id") or "").strip() else "claude"
+    )
+    ohash = str(owner_hash or "").strip()[:128]
     with _LOCK:
         try:
             con = _connect(base_dir)
@@ -105,8 +117,8 @@ def save_run(base_dir: Path, summary: dict, final_text: str = "", owner_surface:
                         id, host_session_id, engine, name, color, steer, model, effort,
                         label, cwd, status, activity, autonomy, started_at, ended_at,
                         elapsed_s, usage_json, events_count, error, final_text,
-                        bridge_pid, bridge_boot_id, owner_surface, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        bridge_pid, bridge_boot_id, owner_surface, owner_hash, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         host_session_id = CASE WHEN excluded.host_session_id != '' THEN excluded.host_session_id ELSE runs_history.host_session_id END,
                         model = COALESCE(excluded.model, runs_history.model),
@@ -123,6 +135,7 @@ def save_run(base_dir: Path, summary: dict, final_text: str = "", owner_surface:
                         bridge_pid = excluded.bridge_pid,
                         bridge_boot_id = excluded.bridge_boot_id,
                         owner_surface = CASE WHEN runs_history.owner_surface != '' THEN runs_history.owner_surface ELSE excluded.owner_surface END,
+                        owner_hash = CASE WHEN runs_history.owner_hash != '' THEN runs_history.owner_hash ELSE excluded.owner_hash END,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -149,6 +162,7 @@ def save_run(base_dir: Path, summary: dict, final_text: str = "", owner_surface:
                         os.getpid(),
                         _BOOT_ID,
                         surface,
+                        ohash,
                         now,
                     ),
                 )
@@ -233,6 +247,66 @@ def dismiss_run(base_dir: Path, run_id: str) -> None:
             pass
 
 
+def _ro_uri(dbp: Path) -> str:
+    return f"{dbp.resolve().as_uri()}?mode=ro"
+
+
+def get_run_meta(base_dir: Path, run_id: str) -> dict | None:
+    """Return ownership & surface metadata for one persisted run row."""
+    dbp = _db_path(base_dir)
+    if not dbp.is_file() or not run_id:
+        return None
+    try:
+        con = sqlite3.connect(_ro_uri(dbp), uri=True, timeout=2.0)
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(runs_history)").fetchall()}
+            oh_expr = "owner_hash" if "owner_hash" in cols else "''"
+            row = con.execute(
+                f"SELECT id, owner_surface, {oh_expr}, host_session_id, bridge_pid, status, dismissed FROM runs_history WHERE id = ?",
+                (run_id,),
+            ).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return None
+    if not row:
+        return None
+    return {
+        "id": str(row[0]),
+        "owner_surface": str(row[1] or "claude"),
+        "owner_hash": str(row[2] or ""),
+        "host_session_id": str(row[3] or ""),
+        "bridge_pid": int(row[4] or 0),
+        "status": str(row[5] or "done"),
+        "dismissed": bool(row[6]),
+    }
+
+
+def list_conv_owners(base_dir: Path, limit: int = 500) -> dict[str, str]:
+    """Return {run_id: host_session_id} for persisted Antigravity runs so conversation allowlists survive restarts."""
+    dbp = _db_path(base_dir)
+    if not dbp.is_file():
+        return {}
+    try:
+        con = sqlite3.connect(_ro_uri(dbp), uri=True, timeout=2.0)
+        try:
+            rows = con.execute(
+                """
+                SELECT id, host_session_id
+                FROM runs_history
+                WHERE owner_surface = 'antigravity' AND COALESCE(host_session_id, '') != ''
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (max(1, min(limit, _MAX_HISTORY_ROWS)),),
+            ).fetchall()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return {}
+    return {str(rid): str(hsid) for rid, hsid in rows if rid and hsid}
+
+
 def list_runs(
     base_dir: Path,
     limit: int = 200,
@@ -244,7 +318,7 @@ def list_runs(
     if not dbp.is_file():
         return []
     try:
-        con = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True, timeout=2.0)
+        con = sqlite3.connect(_ro_uri(dbp), uri=True, timeout=2.0)
         try:
             clauses = []
             if not include_dismissed:

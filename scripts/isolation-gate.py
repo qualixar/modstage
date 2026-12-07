@@ -127,10 +127,23 @@ class Gate:
 
         # --- an agent that read the install token from disk (it runs as the user) ---
         stolen = self.tok()
-        for method, path in (("GET", "/runs"), ("GET", "/inbox"), ("GET", f"/runs/{a}"), ("POST", f"/runs/{a}/decide"),
+        for method, path in (("GET", "/runs"), ("GET", "/inbox"), ("GET", "/telemetry"), ("GET", f"/telemetry/detail?run_id={a}"),
+                             ("GET", f"/runs/{a}"), ("POST", f"/runs/{a}/decide"), ("POST", f"/history/{a}/dismiss"),
                              ("POST", "/runs"), ("POST", "/claude/inbox"), ("POST", f"/runs/{a}/close")):
             code = self.req(method, path, {} if method == "POST" else None, stolen)[0]
             self.check(f"token only: {method} {path} -> 401", code == 401, code)
+        self.check("B: GET /telemetry sees only B's run, never A's",
+                   [r["id"] for r in self.get("/telemetry", B)[1].get("runs", [])] == [b])
+        self.check("B: GET /telemetry/detail on A's run -> 404",
+                   self.get(f"/telemetry/detail?run_id={a}", B)[0] == 404)
+        self.check("B: POST /history/a/dismiss -> 403",
+                   self.req("POST", f"/history/{a}/dismiss", {}, B)[0] == 403)
+        # agy-spoof with stolen install token cannot dismiss another session's run or see A's live runs
+        agy_spoof = self.session("agy-spoof-attacker")
+        self.check("agy-spoof: GET /runs sees none of A's runs",
+                   self.get("/runs", agy_spoof)[1].get("runs") == [])
+        self.check("agy-spoof: POST /history/a/dismiss -> 403/404",
+                   self.req("POST", f"/history/{a}/dismiss", {}, agy_spoof)[0] in (403, 404))
         self.check("token only: no route dumps boards", self.get("/board", stolen)[0] in (401, 404))
         fake_parent = self.session("sess-A")  # registers its parent's session id again
         self.check("re-registering A's session id sees none of A's runs", self.get("/runs", fake_parent)[1]["runs"] == [])
@@ -245,6 +258,20 @@ class Gate:
                     except urllib.error.HTTPError as exc:
                         got = exc.code
                     self.check(label, got == want_code, got)
+                # P1-1 gate: ui.json attach secret must NOT allow app_decide (must return 403)
+                ui_info = json.loads((self.home / "ui.json").read_text(encoding="utf-8"))
+                req_mut = urllib.request.Request(
+                    f"http://127.0.0.1:{wport}/api/app_decide",
+                    data=json.dumps({"run_id": a, "approval_id": "x", "choice": "allow"}).encode(),
+                    method="POST",
+                    headers={"Content-Type": "application/json", "X-ModStage-UI-Attach": ui_info["secret"]},
+                )
+                try:
+                    with urllib.request.urlopen(req_mut, timeout=3) as resp:
+                        got_mut = resp.status
+                except urllib.error.HTTPError as exc:
+                    got_mut = exc.code
+                self.check("web_ui: ui.json attach secret cannot call app_decide -> 403", got_mut == 403, got_mut)
             old_rt = os.environ.get("MODSTAGE_RUN_TOKEN")
             os.environ["MODSTAGE_RUN_TOKEN"] = "fake-run-token"
             try:

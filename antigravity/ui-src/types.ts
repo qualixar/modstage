@@ -108,7 +108,7 @@ export type HostModelRow = {
   output: number;
   cache_hit_pct: number | null;
   last_context_used: number;
-  context_window: number;
+  context_window: number | null;
   current_context_pct?: number | null;
   last_context_pct?: number | null;
   active?: boolean;
@@ -207,6 +207,7 @@ export type StatePayload = {
   cwd?: string;
   workspace?: string;
   bridge_error?: string;
+  bridge_upgrade_pending?: boolean;
   active_session_id?: string;
   selected_session_id?: string;
   session_peer?: string;

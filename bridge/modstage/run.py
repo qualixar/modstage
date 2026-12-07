@@ -30,7 +30,7 @@ Answer = Callable[[str], None]
 class Run:
     def __init__(self, spec: dict, prompt: str, cwd: str, model: str | None, label: str | None,
                  autonomy: str = "ask", owns: list[str] | None = None, owner: str = "", effort: str = "",
-                 host_session_id: str = ""):
+                 host_session_id: str = "", owner_surface: str | None = None, owner_hash: str = ""):
         self.id = uuid.uuid4().hex[:8]
         self.engine = spec["id"]
         self.spec = spec
@@ -44,9 +44,13 @@ class Run:
         self.owns = list(owns or [])
         # the Claude Code session that started this run: its panel, band and tools see it, others do not
         self.owner = owner or ""
-        self.owner_surface = "antigravity" if str(host_session_id or "").strip() else "claude"
+        self.owner_surface = (
+            owner_surface if owner_surface in ("antigravity", "claude")
+            else ("antigravity" if str(host_session_id or "").strip() else "claude")
+        )
+        self.owner_hash = str(owner_hash or "").strip()[:128]
         # optional Antigravity host conversation id for hierarchical Workspace -> Session scoping
-        self.host_session_id = str(host_session_id or "").strip()[:120]
+        self.host_session_id = str(host_session_id or "").strip()[:120] if self.owner_surface == "antigravity" else ""
         # set when the CLI refused an action it could not ask about (headless agy); cleared on the next turn
         self.blocked = ""
         # messages sent while a turn runs that the CLI holds until it ends (agents that cannot steer)
@@ -98,6 +102,7 @@ class Run:
                 snap,
                 final_text=self.final_text,
                 owner_surface=getattr(self, "owner_surface", ""),
+                owner_hash=getattr(self, "owner_hash", ""),
             )
         except Exception:
             pass

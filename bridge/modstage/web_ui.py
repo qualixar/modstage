@@ -33,6 +33,10 @@ ALLOWED_WEB_TOOLS = frozenset({
     "app_refresh_agents",
     "app_restart_bridge",
 })
+ALLOWED_ATTACH_TOOLS = frozenset({
+    "app_state",
+    "app_telemetry",
+})
 
 
 def _same_bytes(a: str, b: str) -> bool:
@@ -53,6 +57,7 @@ def _write_ui_json(path: Path, port: int, secret: str) -> None:
 def serve_ui(port: int = 0, open_browser: bool = True, cwd: str | None = None, _ready=None) -> int:
     boot_secret = secrets.token_urlsafe(24)
     cookie_secret = secrets.token_hex(24)
+    attach_secret = secrets.token_hex(24)
     boot_lock = threading.Lock()
     boot_used = False
 
@@ -146,7 +151,7 @@ def serve_ui(port: int = 0, open_browser: bool = True, cwd: str | None = None, _
                 self._json(403, {"error": "forbidden host"})
                 return
             attach_hdr = self.headers.get("X-ModStage-UI-Attach") or ""
-            is_attach = _same_bytes(attach_hdr, cookie_secret)
+            is_attach = _same_bytes(attach_hdr, attach_secret)
             if not is_attach:
                 if not self._valid_origin():
                     self._json(403, {"error": "forbidden origin"})
@@ -162,6 +167,9 @@ def serve_ui(port: int = 0, open_browser: bool = True, cwd: str | None = None, _
             tool = urllib.parse.unquote(path[len("/api/"):])
             if tool not in ALLOWED_WEB_TOOLS:
                 self._json(403, {"error": f"tool {tool} is not allowed via web UI"})
+                return
+            if is_attach and tool not in ALLOWED_ATTACH_TOOLS:
+                self._json(403, {"error": f"tool {tool} is read-only over UI attach; use direct bridge session"})
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -182,12 +190,14 @@ def serve_ui(port: int = 0, open_browser: bool = True, cwd: str | None = None, _
                 return
             if cwd and "cwd" not in args and "workspace" not in args:
                 args["cwd"] = cwd
-            surface = "tui" if is_attach else "web"
+            surface = "tui_ro" if is_attach else "web"
             try:
                 res = mcp_app.handle_tool(tool, args, _trusted_surface=surface)
             except Exception:
                 self._json(500, {"error": "internal server error"})
                 return
+            if is_attach and isinstance(res.get("structuredContent"), dict):
+                res = {**res, "structuredContent": mcp_app._strip_approval_ids(res["structuredContent"])}
             payload = res.get("structuredContent") or {"error": (res.get("content") or [{}])[0].get("text", "")} if res.get("isError") else (res.get("structuredContent") or {"text": (res.get("content") or [{}])[0].get("text", "")})
             self._json(400 if res.get("isError") else 200, payload)
 
@@ -205,7 +215,7 @@ def serve_ui(port: int = 0, open_browser: bool = True, cwd: str | None = None, _
     actual_port = server.server_address[1]
     server_ref["port"] = actual_port
     ui_json = _ui_json_path()
-    _write_ui_json(ui_json, actual_port, cookie_secret)
+    _write_ui_json(ui_json, actual_port, attach_secret)
     url = f"http://127.0.0.1:{actual_port}/?k={urllib.parse.quote(boot_secret)}"
     print(f"ModStage UI live at {url} (Ctrl+C to stop)", flush=True)
     if _ready is not None:

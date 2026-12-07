@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { useState } from 'preact/hooks';
 import type { PendingApproval, RunSummary, StatePayload, TabId } from '../types';
 import { LogoMark } from '../utils';
 
@@ -43,6 +44,7 @@ export function TopBar({
   statsHidden = false,
   onToggleStats,
 }: TopBarProps): JSX.Element {
+  const [confirmRestart, setConfirmRestart] = useState<boolean>(false);
   const cliWorking = scopedRuns.filter((r) => r.status === 'running' || r.status === 'starting').length;
   const subWorking = hostSubagents.filter((r) => r.status === 'running' || r.status === 'starting').length;
   const working = cliWorking + subWorking;
@@ -187,13 +189,46 @@ export function TopBar({
         </div>
       </div>
 
-      {error && (
-        <div class="ev error" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span>{error}</span>
+      {(error || state.bridge_upgrade_pending) && (
+        <div class={`ev ${error ? 'error' : 'warning'}`} style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span>
+            {error || 'ModStage bridge update pending (live CLI runs detected). Restart when ready to activate unified telemetry.'}
+          </span>
           {onRestartBridge && (
-            <button type="button" class="btn sm" disabled={restarting} onClick={onRestartBridge}>
-              {restarting ? 'Restarting…' : 'Restart bridge'}
-            </button>
+            confirmRestart ? (
+              <span class="row" style="gap:4px">
+                <span class="muted">Live CLI runs across sessions will stop.</span>
+                <button
+                  type="button"
+                  class="btn danger sm"
+                  disabled={restarting}
+                  onClick={() => {
+                    setConfirmRestart(false);
+                    onRestartBridge();
+                  }}
+                >
+                  {restarting ? 'Restarting…' : 'Confirm restart'}
+                </button>
+                <button type="button" class="btn sm" onClick={() => setConfirmRestart(false)}>
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                class="btn sm"
+                disabled={restarting}
+                onClick={() => {
+                  if (cliWorking > 0 || state.bridge_upgrade_pending) {
+                    setConfirmRestart(true);
+                  } else {
+                    onRestartBridge();
+                  }
+                }}
+              >
+                {restarting ? 'Restarting…' : 'Restart bridge'}
+              </button>
+            )
           )}
         </div>
       )}

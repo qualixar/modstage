@@ -44,7 +44,7 @@ def _parse_iso_ts(val: str | None) -> float:
         return 0.0
 
 
-def _context_window_for(model: str) -> int:
+def _context_window_for(model: str) -> int | None:
     m = (model or "").lower()
     if "hydrogen" in m or "carbon" in m or "[1m]" in m:
         return 1_000_000
@@ -52,22 +52,25 @@ def _context_window_for(model: str) -> int:
         return 512_000
     if "claude" in m:
         return 200_000
-    return 1_000_000
+    return None
 
 
 def _is_orch_pair(m1: str, m2: str) -> bool:
-    """True when m1 and m2 form a known Antigravity planner+executor Orchestrator pair."""
+    """True when m1 and m2 form a known Antigravity planner+executor Orchestrator pair (neon/carbon + hydrogen)."""
     a = (m1 or "").lower()
     b = (m2 or "").lower()
     if not a or not b or a == b:
-        return False
-    if _context_window_for(a) == _context_window_for(b):
         return False
     a_exec = "hydrogen" in a
     b_exec = "hydrogen" in b
     a_plan = ("neon" in a) or ("carbon" in a)
     b_plan = ("neon" in b) or ("carbon" in b)
     return (a_exec and b_plan) or (b_exec and a_plan)
+
+
+def _is_orch_capable(model: str) -> bool:
+    m = (model or "").lower()
+    return ("hydrogen" in m) or ("neon" in m) or ("carbon" in m)
 
 
 def _decode_ws_uri(uri: str) -> str:
@@ -299,19 +302,27 @@ def _parse_transcript(path: Path) -> dict:
     except OSError:
         return empty
 
-    # Determine currently active model(s) and live Orchestrator status from the current turn/epoch.
-    # Only known Antigravity planner+executor pairs (neon/carbon + hydrogen) interleaving in the
-    # same user turn activate Orchestrator mode, so manual switches (e.g. Claude -> Neon, or
-    # switching off Orchestrator to pure Neon) clear immediately on the very first turn.
+    # Determine currently active model(s) and live Orchestrator status within the current compaction epoch.
+    # Look across the last 2 user turns (with no cap on consecutive executor calls, so long 40+ call
+    # Hydrogen stretches keep Neon's 512k bottleneck warning active and turn-start planning never flickers),
+    # stopping at any non-Orchestrator model (e.g. Claude Opus) so manual model switches clear immediately.
     active_models: set[str] = {last_real_model} if last_real_model else set()
     orchestrator_mode = False
-    if not just_compacted and len(epoch_segs) >= 2:
-        curr_m, curr_cnt, curr_turn = epoch_segs[-1]
-        prev_m, _prev_cnt, prev_turn = epoch_segs[-2]
-        same_turn = curr_turn == prev_turn
-        if same_turn and curr_cnt <= 30 and _is_orch_pair(curr_m, prev_m):
+    if not just_compacted and len(epoch_segs) >= 2 and _is_orch_capable(last_real_model):
+        latest_turn = epoch_segs[-1][2]
+        min_turn = max(0, latest_turn - 1)
+        recent_models: list[str] = []
+        for seg_m, _seg_cnt, seg_turn in reversed(epoch_segs):
+            if seg_turn < min_turn:
+                break
+            if not _is_orch_capable(seg_m):
+                break
+            if seg_m not in recent_models:
+                recent_models.append(seg_m)
+        pair_partner = next((m for m in recent_models[1:] if _is_orch_pair(last_real_model, m)), None)
+        if pair_partner is not None:
             orchestrator_mode = True
-            active_models = {curr_m, prev_m}
+            active_models = {last_real_model, pair_partner}
 
     tot_in = tot_fresh + tot_cache
     last_tot_in = last_fresh + last_cache
@@ -321,9 +332,9 @@ def _parse_transcript(path: Path) -> dict:
         last_ctx_used = last_tot_in + last_out
     last_ctx_win = _context_window_for(last_real_model)
 
-    if active_models:
-        bn_model = min(active_models, key=_context_window_for)
-        bn_win = _context_window_for(bn_model)
+    known_active = [(m, _context_window_for(m)) for m in active_models if _context_window_for(m) is not None]
+    if known_active:
+        bn_model, bn_win = min(known_active, key=lambda pair: (pair[1], pair[0]))
     else:
         bn_model = last_real_model
         bn_win = last_ctx_win
@@ -420,7 +431,7 @@ def collect_subagents(parent_conversation_id: str, workspace: str = "", limit: i
     if not parent_cid or not db_path.is_file():
         return []
     try:
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
         try:
             rows = con.execute(
                 """
@@ -478,7 +489,7 @@ def collect_subagents(parent_conversation_id: str, workspace: str = "", limit: i
         step_cnt = _safe_int(steps)
 
         subagents.append({
-            "id": f"sub-{cid[:8]}",
+            "id": f"sub-{cid}",
             "conversation_id": cid,
             "engine": "antigravity",
             "name": role,
@@ -626,7 +637,7 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
 
     norm_ws = os.path.realpath(os.path.expanduser(workspace)) if workspace else ""
     try:
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
         try:
             rows = con.execute(
                 "SELECT conversation_id, title, step_count, last_modified_time, workspace_uris "
@@ -707,8 +718,8 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
 
     cid, title, steps, _mtime, ws_paths = chosen
     matched_ws = ws_paths[0] if ws_paths else ""
-    transcript = AGY_DATA_DIR / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
-    metrics = _parse_transcript(transcript)
+    transcript = _safe_transcript_path(cid)
+    metrics = _parse_transcript(transcript) if transcript else _parse_transcript(AGY_DATA_DIR / "brain" / "__missing__")
     subagent_runs = collect_subagents(cid, workspace=matched_ws)
     sub_working = sum(1 for s in subagent_runs if s["status"] == "running")
     sub_finished = sum(1 for s in subagent_runs if s["status"] in ("done", "idle"))

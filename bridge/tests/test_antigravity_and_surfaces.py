@@ -443,14 +443,20 @@ class Ep4ExtensionTests(unittest.TestCase):
                 orig_init(self_srv, addr, handler_cls)
                 server_holder.append(self_srv)
 
+            boot_holder: list[str] = []
             with mock.patch.object(web_ui.ThreadingHTTPServer, "__init__", capture_init):
-                t = threading.Thread(target=web_ui.serve_ui, kwargs={"port": 0, "open_browser": False, "cwd": "/tmp"}, daemon=True)
+                t = threading.Thread(
+                    target=web_ui.serve_ui,
+                    kwargs={"port": 0, "open_browser": False, "cwd": "/tmp", "_ready": lambda _s, _p, b: boot_holder.append(b)},
+                    daemon=True,
+                )
                 t.start()
                 deadline = time.time() + 3.0
-                while not server_holder and time.time() < deadline:
+                while (not server_holder or not boot_holder) and time.time() < deadline:
                     time.sleep(0.02)
                 srv = server_holder[0]
                 port = srv.server_address[1]
+                boot_secret = boot_holder[0]
                 origin = f"http://127.0.0.1:{port}"
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
 
@@ -465,10 +471,19 @@ class Ep4ExtensionTests(unittest.TestCase):
                 r_unauth.read()
                 self.assertEqual(r_unauth.status, 401)
 
-                # Exchange one-time ?k= for HttpOnly cookie
-                # Grab boot secret from ui.json? No, ui.json holds cookie_secret; capture printed URL instead or test attach header!
+                # ui.json attach secret must NEVER work as a browser session cookie (P1-1 separation)
                 ui_data = json.loads((Path(web_ui._ui_json_path())).read_text(encoding="utf-8"))
-                cookie_hdr = f"modstage_web={ui_data['secret']}"
+                conn.request("GET", "/", headers={"Cookie": f"modstage_web={ui_data['secret']}"})
+                r_bad_cookie = conn.getresponse()
+                r_bad_cookie.read()
+                self.assertEqual(r_bad_cookie.status, 401)
+
+                # Exchange one-time ?k= for real HttpOnly cookie
+                conn.request("GET", f"/?k={boot_secret}")
+                r_boot = conn.getresponse()
+                r_boot.read()
+                self.assertEqual(r_boot.status, 303)
+                cookie_hdr = (r_boot.getheader("Set-Cookie") or "").split(";", 1)[0]
 
                 conn.request("GET", "/", headers={"Cookie": cookie_hdr})
                 r1 = conn.getresponse()
@@ -1851,6 +1866,322 @@ class Ep4ExtensionTests(unittest.TestCase):
             finally:
                 run.RUNS_DIR = old_runs_dir
                 mcp_app.HOME = old_mcp_home
+
+    def test_single_server_telemetry_layer_and_surface_isolation(self):
+        """modstage.server owns the single unified telemetry layer; mcp_app proxies it cleanly."""
+        from http.server import ThreadingHTTPServer
+        from modstage import history, telemetry_service
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_home = Path(tmp) / "home"
+            tmp_home.mkdir()
+            ws_dir = Path(tmp) / "proj"
+            ws_dir.mkdir()
+            (ws_dir / "GEMINI.md").write_text("# rules\n", encoding="utf-8")
+
+            old_srv_home = server.HOME
+            old_runs_dir = run.RUNS_DIR
+            old_mcp_home = mcp_app.HOME
+            old_tok = server.Handler.token
+            old_runs = dict(server.RUNS)
+            old_sessions = dict(server.SESSIONS)
+            server.HOME = tmp_home
+            run.RUNS_DIR = tmp_home / "runs"
+            mcp_app.HOME = tmp_home
+            server.Handler.token = "tok-unified-test"
+            (tmp_home / "token").write_text("tok-unified-test\n", encoding="utf-8")
+            server.RUNS.clear()
+            server.SESSIONS.clear()
+
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                spec = dict(next(a for a in registry.BUILTIN if a["id"] == "codex"))
+                # Seed one archived Antigravity run and one archived Claude run
+                r_agy_arch = run.Run(spec, "agy archived", str(ws_dir), "gpt-6.2-sol", "Agy Arch", host_session_id="conv-111")
+                r_agy_arch.owner_surface = "antigravity"
+                r_agy_arch.add("tool", "unittest")
+                r_agy_arch.set(status="done", activity="finished")
+                r_agy_arch.close_log()
+
+                r_claude_arch = run.Run(spec, "claude private", str(ws_dir), "gpt-6.2-sol", "Claude Priv", host_session_id="")
+                r_claude_arch.owner_surface = "claude"
+                r_claude_arch.set(status="done", activity="finished")
+                r_claude_arch.close_log()
+
+                # Seed one live run owned by a Claude session
+                claude_key = server.register_session("sess-claude-1")
+                claude_owner = server.owner_of(claude_key)
+                r_claude_live = run.Run(spec, "claude live", str(ws_dir), "gpt-6.2-sol", "Claude Live", owner=claude_owner)
+                r_claude_live.owner_surface = "claude"
+                server.RUNS[r_claude_live.id] = r_claude_live
+
+                fake_hs = {
+                    "available": True,
+                    "conversation_id": "conv-111",
+                    "short_id": "conv-111",
+                    "title": "Unified Test",
+                    "workspace": str(ws_dir),
+                    "workspace_label": "proj",
+                    "last_model": "gemini-4-neon-high",
+                    "active_models": ["gemini-4-neon-high"],
+                    "context_used": 60_000,
+                    "context_window": 512_000,
+                    "context_pct": 11.7,
+                    "bottleneck_model": "gemini-4-neon-high",
+                    "bottleneck_window": 512_000,
+                    "bottleneck_pct": 11.7,
+                    "compact_recommended": False,
+                    "orchestrator_mode": False,
+                    "subagents": 1,
+                    "subagents_working": 1,
+                    "subagents_finished": 0,
+                    "subagent_runs": [{
+                        "id": "sub-abc12345",
+                        "conversation_id": "abc12345-0000-0000-0000-000000000000",
+                        "engine": "antigravity",
+                        "name": "Hinglish Dub Producer",
+                        "agent_type": "self",
+                        "color": "#34D399",
+                        "model": "gemini-4-neon-high",
+                        "cwd": str(ws_dir),
+                        "host_session_id": "conv-111",
+                        "status": "running",
+                        "activity": "working",
+                        "steps": 12,
+                        "usage": {"input": 1000, "cached": 800, "output": 50, "reasoning": 0, "context_used": 1000, "context_window": 512000, "cost_usd": None},
+                        "source": "antigravity_subagent",
+                        "read_only": True,
+                        "pending": [],
+                    }],
+                    "recent_sessions": [{"id": "conv-111", "short_id": "conv-111", "title": "Unified Test", "workspace": "proj", "workspace_path": str(ws_dir), "steps": 10, "subagents": 1, "child_runs": 0}],
+                    "workspaces": [{"cwd": str(ws_dir), "label": "proj", "sessions": 1}],
+                }
+                fake_sub_detail = {
+                    "run": fake_hs["subagent_runs"][0],
+                    "events": [{"seq": 1, "kind": "tool", "text": "ffmpeg"}],
+                    "partial": "",
+                    "after": 0,
+                }
+
+                with mock.patch.object(antigravity_telemetry, "collect_host_telemetry", return_value=fake_hs), \
+                     mock.patch.object(antigravity_telemetry, "collect_subagent_detail", return_value=fake_sub_detail):
+                    # 1. Antigravity MCP proxy fetches single telemetry layer from server.py
+                    old_pool = mcp_app.POOL
+                    mcp_app.POOL = mcp_app.SessionPool(base_url=f"http://127.0.0.1:{port}")
+                    try:
+                        st = mcp_app.build_state(workspace=str(ws_dir), conversation_id="conv-111")
+                        self.assertEqual(st["bridge_error"], "")
+                        self.assertEqual([r["id"] for r in st["scoped_runs"]], [r_agy_arch.id])
+                        self.assertEqual([s["id"] for s in st["host_subagents"]], ["sub-abc12345"])
+                        self.assertEqual(st["telemetry"]["host_session"]["bottleneck_model"], "gemini-4-neon-high")
+                        self.assertFalse(st["telemetry"]["host_session"]["compact_recommended"])
+                        # Live Claude run must NEVER leak to Antigravity
+                        self.assertNotIn(r_claude_live.id, [r["id"] for r in st["runs"]])
+                        self.assertNotIn(r_claude_arch.id, [r["id"] for r in st["runs"]])
+
+                        # Subagent detail fetched cleanly through server.py /telemetry/detail
+                        st_sub = mcp_app.build_state(workspace=str(ws_dir), conversation_id="conv-111", run_id="sub-abc12345")
+                        self.assertIsNotNone(st_sub["detail"])
+                        self.assertEqual(st_sub["detail"]["events"][0]["text"], "ffmpeg")
+
+                        # Archived Antigravity run detail fetched cleanly through server.py /telemetry/detail
+                        st_arch = mcp_app.build_state(workspace=str(ws_dir), conversation_id="conv-111", run_id=r_agy_arch.id)
+                        self.assertIsNotNone(st_arch["detail"])
+                        self.assertEqual(st_arch["detail"]["events"][0]["text"], "unittest")
+
+                        # Dismissing archived Antigravity run via server.py /history/<rid>/dismiss works
+                        res = mcp_app.POOL.client.call("POST", f"/history/{r_agy_arch.id}/dismiss", {})
+                        self.assertFalse(res.get("error"))
+                        st_after = mcp_app.build_state(workspace=str(ws_dir), conversation_id="conv-111")
+                        self.assertEqual(st_after["scoped_runs"], [])
+                        # With 0 CLI runs and 1 subagent, detail auto-selects the running subagent!
+                        self.assertIsNotNone(st_after["detail"])
+                        self.assertEqual(st_after["detail"]["run"]["id"], "sub-abc12345")
+                    finally:
+                        mcp_app.POOL = old_pool
+
+                    # 2. Claude Code session calling GET /telemetry sees ONLY its own live run (zero Antigravity leaks)
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    hdrs = {"X-ModStage-Token": "tok-unified-test", "X-ModStage-Session": claude_key}
+                    conn.request("GET", "/telemetry", headers=hdrs)
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 200)
+                    body = json.loads(resp.read())
+                    self.assertEqual([r["id"] for r in body["runs"]], [r_claude_live.id])
+                    self.assertEqual(body["host_subagents"], [])
+                    self.assertFalse(body["telemetry"]["host_session"]["available"])
+                    self.assertNotIn('"owner"', json.dumps(body))
+
+                    # Claude session cannot read Antigravity subagent detail or dismiss history
+                    conn.request("GET", "/telemetry/detail?run_id=sub-abc12345", headers=hdrs)
+                    self.assertEqual(conn.getresponse().status, 404)
+                    conn.request("POST", f"/history/{r_claude_arch.id}/dismiss", body="{}", headers={**hdrs, "Content-Type": "application/json"})
+                    self.assertEqual(conn.getresponse().status, 403)
+                    conn.close()
+                r_claude_live.close_log()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                server.HOME = old_srv_home
+                run.RUNS_DIR = old_runs_dir
+                mcp_app.HOME = old_mcp_home
+                server.Handler.token = old_tok
+                server.RUNS.clear()
+                server.RUNS.update(old_runs)
+                server.SESSIONS.clear()
+                server.SESSIONS.update(old_sessions)
+                registry.invalidate_doctor_cache()
+
+    def test_opus_audit_p1_and_p2_regressions(self):
+        """Regression lock for every Opus P1/P2 audit finding."""
+        from http.server import ThreadingHTTPServer
+        from modstage import history
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # P1-5 + P2-1 + P2-2: Long >30-call Hydrogen stretch keeps Neon 512k bottleneck;
+            # Carbon+Hydrogen detected as Orchestrator; unknown model window is None (not fake 1M).
+            t_long = Path(tmp) / "long_orch.jsonl"
+            lines = [
+                json.dumps({"type": "USER_INPUT"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 5_000, "cache_read_tokens": 395_000, "output_tokens": 1_000}),
+            ]
+            for _ in range(36):
+                lines.append(json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-medium", "input_tokens": 5_000, "cache_read_tokens": 445_000, "output_tokens": 1_000}))
+            t_long.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            res_long = antigravity_telemetry._parse_transcript(t_long)
+            self.assertTrue(res_long["orchestrator_mode"])
+            self.assertEqual(res_long["bottleneck_model"], "gemini-4-neon-high")
+            self.assertEqual(res_long["bottleneck_window"], 512_000)
+            self.assertTrue(res_long["compact_recommended"])
+
+            # Carbon + Hydrogen pair detected as Orchestrator
+            self.assertTrue(antigravity_telemetry._is_orch_pair("gemini-4-carbon-high", "gemini-4-hydrogen-medium"))
+            # Unrecognized model window is None (no fake 1M)
+            self.assertIsNone(antigravity_telemetry._context_window_for("mystery-model-9"))
+
+            # P1-3 + P1-2: Claude owner sending host_session_id persists owner_surface='claude' (never leaks);
+            # agy-spoof cannot dismiss another Antigravity window's archived run.
+            tmp_home = Path(tmp) / "home#q?1"
+            tmp_home.mkdir()
+            ws_dir = Path(tmp) / "ws"
+            ws_dir.mkdir()
+            old_srv_home = server.HOME
+            old_runs_dir = run.RUNS_DIR
+            old_tok = server.Handler.token
+            old_runs = dict(server.RUNS)
+            old_sessions = dict(server.SESSIONS)
+            server.HOME = tmp_home
+            run.RUNS_DIR = tmp_home / "runs"
+            server.Handler.token = "tok-opus-lock"
+            (tmp_home / "token").write_text("tok-opus-lock\n", encoding="utf-8")
+            server.RUNS.clear()
+            server.SESSIONS.clear()
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                spec = dict(next(a for a in registry.BUILTIN if a["id"] == "codex"))
+                claude_key = server.register_session("sess-claude-spoof")
+                claude_owner = server.owner_of(claude_key)
+                with mock.patch("shutil.which", return_value="/usr/bin/true"), mock.patch.object(server, "_boot"):
+                    r_cl = server.start_run(
+                        {"engine": "codex", "prompt": "try spoof", "cwd": str(ws_dir), "host_session_id": "fake-conv"},
+                        claude_owner,
+                    )
+                r_cl.set(status="done", activity="finished")
+                r_cl.close_log()
+                meta_cl = history.get_run_meta(tmp_home, r_cl.id)
+                self.assertEqual(meta_cl["owner_surface"], "claude")
+                self.assertEqual(meta_cl["host_session_id"], "")
+                # Path with '#' and '?' works via URI encoding (P2-10)
+                self.assertEqual(history.list_runs(tmp_home, antigravity_only=True), [])
+
+                # Real Antigravity window creates run with in-memory window_key; agy-spoof gets 403 on dismiss
+                agy_real_key = server.register_session("agy-real-1", window_key="win-secret-real")
+                agy_real_owner = server.owner_of(agy_real_key)
+                with mock.patch("shutil.which", return_value="/usr/bin/true"), mock.patch.object(server, "_boot"):
+                    r_ag = server.start_run(
+                        {"engine": "codex", "prompt": "real agy", "cwd": str(ws_dir), "host_session_id": "conv-real"},
+                        agy_real_owner,
+                    )
+                r_ag.set(status="done", activity="finished")
+                r_ag.close_log()
+                server.RUNS.pop(r_ag.id, None)
+
+                agy_spoof_key = server.register_session("agy-spoof-evil")
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                spoof_hdrs = {
+                    "X-ModStage-Token": "tok-opus-lock",
+                    "X-ModStage-Session": agy_spoof_key,
+                    "Content-Type": "application/json",
+                }
+                conn.request("POST", f"/history/{r_ag.id}/dismiss", body="{}", headers=spoof_hdrs)
+                self.assertEqual(conn.getresponse().status, 403)
+
+                # Same window re-registering after bridge restart with same window_key CAN dismiss
+                agy_reconn_key = server.register_session("agy-real-1", window_key="win-secret-real")
+                reconn_hdrs = {
+                    "X-ModStage-Token": "tok-opus-lock",
+                    "X-ModStage-Session": agy_reconn_key,
+                    "Content-Type": "application/json",
+                }
+                conn.request("POST", f"/history/{r_ag.id}/dismiss", body="{}", headers=reconn_hdrs)
+                self.assertEqual(conn.getresponse().status, 200)
+                conn.close()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                server.HOME = old_srv_home
+                run.RUNS_DIR = old_runs_dir
+                server.Handler.token = old_tok
+                server.RUNS.clear()
+                server.RUNS.update(old_runs)
+                server.SESSIONS.clear()
+                server.SESSIONS.update(old_sessions)
+                registry.invalidate_doctor_cache()
+
+            # P1-1: web_ui ui.json attach_secret is read-only (blocks app_decide / app_send with 403)
+            old_mod_home = os.environ.get("MODSTAGE_HOME")
+            os.environ["MODSTAGE_HOME"] = str(tmp)
+            srv_holder = {}
+
+            def _serve_ro():
+                with mock.patch.object(mcp_app.POOL, "for_cwd") as fc:
+                    fc.return_value.ensure_session.return_value = None
+                    web_ui.serve_ui(port=0, open_browser=False, cwd=tmp, _ready=lambda s, p, k: srv_holder.update({"srv": s, "port": p, "k": k}))
+
+            t_ui = threading.Thread(target=_serve_ro, daemon=True)
+            t_ui.start()
+            try:
+                for _ in range(50):
+                    if "port" in srv_holder:
+                        break
+                    time.sleep(0.05)
+                ui_info = json.loads((Path(tmp) / "ui.json").read_text(encoding="utf-8"))
+                uport = ui_info["port"]
+                asec = ui_info["secret"]
+                # Attach secret CANNOT call app_decide -> 403
+                req_mut = urllib.request.Request(
+                    f"http://127.0.0.1:{uport}/api/app_decide",
+                    data=json.dumps({"run_id": "r1", "approval_id": "a1", "choice": "allow"}).encode(),
+                    method="POST",
+                    headers={"Content-Type": "application/json", "X-ModStage-UI-Attach": asec},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as mut_err:
+                    urllib.request.urlopen(req_mut, timeout=3)
+                self.assertEqual(mut_err.exception.code, 403)
+            finally:
+                if "srv" in srv_holder:
+                    srv_holder["srv"].shutdown()
+                t_ui.join(timeout=3)
+                if old_mod_home is None:
+                    os.environ.pop("MODSTAGE_HOME", None)
+                else:
+                    os.environ["MODSTAGE_HOME"] = old_mod_home
 
 
 if __name__ == "__main__":

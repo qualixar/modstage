@@ -116,19 +116,9 @@ export function LiveStream({
       <div class="section-head" style="margin-bottom:4px">
         <div class="section-title">
           {streamTitle}
-          {selectedRun && isReadOnly && (
-        <div class="ev" style="margin-top:6px">
-          <span class="muted">
-            {selectedRun.source === 'antigravity_subagent'
-              ? 'Read-only live mirror of Antigravity host subagent (managed by your active Antigravity session).'
-              : 'Archived completed ModStage run (persisted across restarts). Start a new run above to continue.'}
-          </span>
-        </div>
-      )}
-
-      {selectedRun && !isReadOnly && (
+          {selectedRun && (
             <span class="section-sub mono">
-              {selectedRun.name || selectedRun.engine} · {selectedRun.id}
+              {selectedRun.name || selectedRun.engine} · {selectedRun.id.length > 16 ? selectedRun.id.slice(0, 12) : selectedRun.id}
             </span>
           )}
         </div>
