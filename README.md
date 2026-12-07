@@ -29,9 +29,8 @@
   <b>&#11088; If ModStage helps you orchestrate your coding agents with confidence, <a href="https://github.com/qualixar/modstage/stargazers">star the repo</a>. It helps other developers discover it.</b>
 </p>
 
-<p align="center">
-  <img src="assets/demo/modstage-antigravity-demo.gif" alt="Qualixar ModStage 75-second Google Antigravity demo: parallel multi-agent runs, Needs-you approvals, mid-turn steering, responsive stream & block controls, Cross-CLI Workspace Board, and zero-token Orchestrator telemetry" width="900">
-</p>
+https://github.com/user-attachments/assets/bd1d77ea-c87f-4ce5-b973-5b85bd1e54c9
+
 <p align="center"><sub>Real recordings, no mock-ups. <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-antigravity-demo.mp4">Google Antigravity 75s demo (MP4)</a> · <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-claude-demo.mp4">Claude Code Mod 39s demo (MP4)</a> · <a href="https://www.youtube.com/watch?v=l3DE44PYMWE">11-minute film: What are Claude Code mods?</a></sub></p>
 
 If you pay for more than one AI coding agent, each one lives in its own terminal. When your primary agent shells out to another CLI, you see a command go in and a final answer come back, with nothing in between: not the files it touched, not the command waiting for approval, not the moment it stalled. ModStage brings those CLIs into your workspace as visible, steerable subagents with file-lease coordination and live telemetry.
@@ -79,9 +78,8 @@ Shown in the hero recording above ([download the 75-second MP4](https://github.c
 
 39 seconds, 60fps continuous-camera launch film: pick OpenCode with an Anthropic model inside the native Claude Code mod, start agents side by side (Hermes among them), approve a risky action from the inbox, and watch the runs finish with live cost and file leases.
 
-<p align="center">
-  <img src="assets/demo/modstage-claude-demo.gif" alt="ModStage in Claude Code: OpenCode and Hermes running side by side with inbox approvals and live cost" width="900">
-</p>
+https://github.com/user-attachments/assets/d2961deb-868d-456a-be31-9a31b4e320b9
+
 <p align="center"><sub><a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-claude-demo.mp4">Download the 39-second Claude Code Mod demo (MP4)</a></sub></p>
 
 The full 11-minute film, [What are Claude Code mods?](https://www.youtube.com/watch?v=l3DE44PYMWE), covers what mods are, the `($, e, next)` idea behind every mod, community mods, a live build with `claude plugin validate` and `claude plugin test`, the security part (mods are not sandboxed), and ModStage.
