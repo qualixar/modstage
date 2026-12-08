@@ -676,9 +676,16 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
 
     if norm_ws:
         exact = [r for r in parsed_rows if norm_ws in r[4]]
+
+        def _valid_enclosing_ws(w: str) -> bool:
+            return bool(w) and w != home_real and w != os.path.sep and "/.gemini/config/plugins/" not in w
+
         enclosing = [
             r for r in parsed_rows
-            if r not in exact and any(norm_ws.startswith(w + os.sep) or w.startswith(norm_ws + os.sep) for w in r[4])
+            if r not in exact and any(
+                _valid_enclosing_ws(w) and (norm_ws.startswith(w + os.sep) or w.startswith(norm_ws + os.sep))
+                for w in r[4]
+            )
         ]
         scoped_rows = exact + enclosing
     else:

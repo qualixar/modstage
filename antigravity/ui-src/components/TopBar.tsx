@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import type { PendingApproval, RunSummary, StatePayload, TabId } from '../types';
-import { LogoMark } from '../utils';
+import { classifyRun, LogoMark } from '../utils';
 
 interface TopBarProps {
   tab: TabId;
@@ -45,13 +45,17 @@ export function TopBar({
   onToggleStats,
 }: TopBarProps): JSX.Element {
   const [confirmRestart, setConfirmRestart] = useState<boolean>(false);
-  const cliWorking = scopedRuns.filter((r) => r.status === 'running' || r.status === 'starting').length;
-  const subWorking = hostSubagents.filter((r) => r.status === 'running' || r.status === 'starting').length;
+  const cliWorking = scopedRuns.filter((r) => classifyRun(r).isWorking).length;
+  const subWorking = hostSubagents.filter((r) => classifyRun(r).isWorking).length;
   const working = cliWorking + subWorking;
   const needsYou = scopedInbox.length;
-  const cliFinished = scopedRuns.filter((r) => r.status === 'idle' || r.status === 'done').length;
-  const subFinished = hostSubagents.filter((s) => s.status === 'idle' || s.status === 'done').length;
-  const finished = cliFinished + subFinished;
+  const cliOpen = scopedRuns.filter((r) => {
+    const c = classifyRun(r);
+    return !c.isCompleted && !c.isWorking;
+  }).length;
+  const cliCompleted = scopedRuns.filter((r) => classifyRun(r).isCompleted).length;
+  const subCompleted = hostSubagents.filter((s) => classifyRun(s).isCompleted).length;
+  const completed = cliCompleted + subCompleted;
   const knownCosts = scopedRuns.map((r) => r.usage?.cost_usd).filter((c): c is number => c != null);
   const scopeCost = knownCosts.length ? knownCosts.reduce((a, b) => a + b, 0) : null;
   const costComplete = scopedRuns.length > 0 && knownCosts.length === scopedRuns.length;
@@ -60,12 +64,15 @@ export function TopBar({
   const recentSessions = hs?.recent_sessions || [];
   const wsRunCount = state.telemetry?.scope?.workspace_run_count ?? scopedRuns.length;
   const boardAgentsCount = state.board?.agents?.length || 0;
-  const pillParts: string[] = [working ? `${working} working` : 'live'];
-  if (scopedRuns.length > 0 || hostSubagents.length === 0) {
-    pillParts.push(`${scopedRuns.length} CLI`);
+  const activeTotal = working + cliOpen;
+  const pillParts: string[] = [
+    working ? `${working} running` : cliOpen ? `${cliOpen} ready` : 'idle',
+  ];
+  if (activeTotal > 0 && working > 0 && cliOpen > 0) {
+    pillParts.push(`${cliOpen} ready`);
   }
-  if (hostSubagents.length > 0) {
-    pillParts.push(`${hostSubagents.length} sub`);
+  if (completed > 0) {
+    pillParts.push(`${completed} done`);
   }
   pillParts.push(`${ageS}s`);
 
@@ -236,7 +243,7 @@ export function TopBar({
       {!statsHidden && (
         <div class="stats">
           <div class="stat st-work">
-            <div class="k"><span class="dot" style="background:var(--run)" />WORKING</div>
+            <div class="k"><span class={`dot ${working > 0 ? 'pulse' : ''}`} style="background:var(--run)" />RUNNING</div>
             <div class="v">
               {working}
               {hostSubagents.length > 0 && working > 0 && (
@@ -251,12 +258,12 @@ export function TopBar({
             <div class="v">{needsYou}</div>
           </div>
           <div class="stat st-done">
-            <div class="k"><span class="dot" style="background:var(--ok)" />FINISHED</div>
+            <div class="k"><span class="dot" style="background:var(--ok)" />COMPLETED</div>
             <div class="v">
-              {finished}
+              {completed}
               {hostSubagents.length > 0 && (
                 <span class="muted mono" style="font-size:10px;font-weight:500;margin-left:5px">
-                  {cliFinished} CLI · {subFinished} sub
+                  {cliCompleted} CLI · {subCompleted} sub
                 </span>
               )}
             </div>

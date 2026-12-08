@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { EventRow, RunSummary } from '../types';
-import { fmtTs, safeHex } from '../utils';
+import { classifyRun, fmtTs, safeHex } from '../utils';
 
 interface LiveStreamProps {
   selectedRun?: RunSummary;
@@ -11,6 +11,7 @@ interface LiveStreamProps {
   onSend: (runId: string, text: string, now?: boolean) => Promise<void>;
   onInterrupt: (runId: string) => Promise<void>;
   onCloseRun: (runId: string) => Promise<void>;
+  onNewRunForEngine?: (engine: string, cwd?: string, preferredModel?: string) => void;
   expanded?: boolean;
   onToggleExpand?: () => void;
 }
@@ -42,6 +43,7 @@ export function LiveStream({
   onSend,
   onInterrupt,
   onCloseRun,
+  onNewRunForEngine,
   expanded = false,
   onToggleExpand,
 }: LiveStreamProps): JSX.Element {
@@ -63,6 +65,7 @@ export function LiveStream({
       prevRunIdRef.current = runId;
       nearBottomRef.current = true;
       setDraft('');
+      setConfirmClose(false);
     }
   }, [runId]);
 
@@ -102,13 +105,15 @@ export function LiveStream({
       ? 'No runs in this workspace yet.'
       : 'Pick an agent above to start a run.';
 
-  const isRunning = selectedRun && (selectedRun.status === 'running' || selectedRun.status === 'starting');
-  const isReadOnly = Boolean(selectedRun?.read_only);
+  const runCls = selectedRun ? classifyRun(selectedRun) : null;
+  const isRunning = Boolean(runCls?.isWorking);
+  const isReadOnly = Boolean(runCls?.isReadOnly);
+  const isCompletedCli = Boolean(selectedRun && !runCls?.isSubagent && (selectedRun.archived || selectedRun.status === 'done'));
   const streamTitle =
-    selectedRun?.source === 'antigravity_subagent'
+    runCls?.isSubagent
       ? 'Antigravity Subagent Stream'
-      : selectedRun?.archived
-        ? 'Archived CLI Stream'
+      : isCompletedCli
+        ? 'Completed CLI Stream'
         : 'Live CLI Stream';
 
   return (
@@ -116,6 +121,9 @@ export function LiveStream({
       <div class="section-head" style="margin-bottom:4px">
         <div class="section-title">
           {streamTitle}
+          {selectedRun && (isReadOnly || runCls?.isCompleted) && (
+            <span class="pill neutral">Read-only</span>
+          )}
           {selectedRun && (
             <span class="section-sub mono">
               {selectedRun.name || selectedRun.engine} · {selectedRun.id.length > 16 ? selectedRun.id.slice(0, 12) : selectedRun.id}
@@ -207,18 +215,69 @@ export function LiveStream({
         </div>
       )}
 
-      {selectedRun && isReadOnly && (
-        <div class="ev" style="margin-top:6px">
-          <span class="muted">
-            {selectedRun.source === 'antigravity_subagent'
-              ? 'Read-only live mirror of Antigravity host subagent (managed by your active Antigravity session).'
-              : 'Archived completed ModStage run (persisted across restarts). Start a new run above to continue.'}
-          </span>
-        </div>
-      )}
+      {selectedRun && isReadOnly && (() => {
+        const launchEngine = runCls?.isSubagent ? 'antigravity' : selectedRun.engine;
+        const launchLabel = runCls?.isSubagent ? 'Antigravity' : (selectedRun.name || selectedRun.engine);
+        const headline = runCls?.isSubagent
+          ? (isRunning
+            ? '● Live Mirror · Read-only'
+            : selectedRun.status === 'error'
+              ? '× Stopped Subagent · Read-only'
+              : '✓ Finished Subagent · Read-only')
+          : (selectedRun.status === 'error'
+            ? '× Ended with error · Read-only'
+            : '✓ Completed CLI · Read-only');
+        const subline = runCls?.isSubagent
+          ? (isRunning
+            ? 'Managed by your active Antigravity chat. Steer there, or launch an independent CLI run.'
+            : 'Completed Antigravity subagent transcript (read-only).')
+          : 'This CLI process is closed and can no longer receive messages. Start a new run to continue.';
+        return (
+          <div class="composer-box readonly">
+            <div class="readonly-row">
+              <div class="readonly-copy">
+                <strong>{headline}</strong>
+                <span class="muted">{subline}</span>
+              </div>
+              <div class="row" style="gap:6px">
+                {onNewRunForEngine && launchEngine && (
+                  <button
+                    type="button"
+                    class="btn primary sm"
+                    id="newEngineRunBtn"
+                    onClick={() => onNewRunForEngine(launchEngine, selectedRun.cwd, selectedRun.model || undefined)}
+                  >
+                    + New {launchLabel} run
+                  </button>
+                )}
+                {selectedRun.archived && (
+                  <button type="button" class="btn sm" onClick={() => void onCloseRun(selectedRun.id)}>
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {selectedRun && !isReadOnly && (
         <div class="composer-box" style={`border-color:${safeHex(selectedRun.color)}`}>
+          {selectedRun.status === 'done' && (
+            <div class="readonly-row" style="padding-bottom:4px;border-bottom:1px dashed var(--bd)">
+              <span class="muted">Process exited — send a message to resume with recap, or start fresh.</span>
+              {onNewRunForEngine && (
+                <button
+                  type="button"
+                  class="btn sm"
+                  id="newEngineRunBtn"
+                  onClick={() => onNewRunForEngine(selectedRun.engine, selectedRun.cwd, selectedRun.model || undefined)}
+                >
+                  + New {selectedRun.name || selectedRun.engine} run
+                </button>
+              )}
+            </div>
+          )}
           <div class="row" style="justify-content:space-between">
             <span class="muted">
               <strong>Message {selectedRun.name || selectedRun.engine}</strong> ·{' '}

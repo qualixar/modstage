@@ -163,7 +163,7 @@ class MuseAdapter:
                 run.add("status", "interrupted")
                 run.set(status="interrupted", activity="interrupted")
             else:
-                run.add("status", "turn finished, waiting for Claude")
+                run.add("status", "turn finished — ready for next message")
                 run.set(status="idle", activity="idle")
 
     def _item(self, item: dict, done: bool) -> None:

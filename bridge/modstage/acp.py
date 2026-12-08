@@ -239,7 +239,7 @@ class AcpAdapter:
             run.add("warning", f"turn stopped: {stop}")
             run.set(status="idle", activity=f"stopped ({stop})", queued=0)
         else:
-            run.add("status", "turn finished, waiting for Claude")
+            run.add("status", "turn finished — ready for next message")
             run.set(status="idle", activity="idle", queued=0)
 
     def _context_from(self, payload: dict) -> None:

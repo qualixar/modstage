@@ -238,7 +238,7 @@ class StreamJsonAdapter:
                 run.add("status", f"turn ended blocked: {blocked}")
                 run.set(status="idle", activity=f"blocked: {blocked}"[:120], blocked=blocked)
             elif self.turns_queued == 0:
-                run.add("status", "turn finished, waiting for Claude")
+                run.add("status", "turn finished — ready for next message")
                 run.set(status="idle", activity="idle")
 
     def _refused(self, denied: list[dict]) -> list[str]:

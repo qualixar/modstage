@@ -57,6 +57,8 @@ export type RunSummary = {
   host_session_id?: string;
   status: string;
   activity: string;
+  started_at?: number;
+  ended_at?: number | null;
   elapsed_s: number;
   queued?: number;
   blocked?: string;
@@ -169,6 +171,7 @@ export type TelemetryScope = {
   session_mode?: 'auto' | 'pinned' | 'all';
   run_count: number;
   workspace_run_count?: number;
+  session_other_workspace_count?: number;
   subagent_count?: number;
 };
 

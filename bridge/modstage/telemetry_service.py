@@ -336,6 +336,16 @@ def build_snapshot(
     )
     agg = usage_totals(scoped_runs)
     per_model = agg.pop("per_model")
+    target_conv = req_conv if (req_conv and req_conv != "__all__") else active_host_id
+    session_other_ws_count = 0
+    if norm_ws and target_conv:
+        session_other_ws_count = sum(
+            1
+            for r in all_runs
+            if not r.get("archived")
+            and str(r.get("host_session_id") or "") == target_conv
+            and not in_workspace(r.get("cwd"), norm_ws)
+        )
     scope_meta = {
         "workspace": norm_ws,
         "label": scope_label,
@@ -345,6 +355,7 @@ def build_snapshot(
         "session_mode": session_mode,
         "run_count": len(scoped_runs),
         "workspace_run_count": len(ws_runs),
+        "session_other_workspace_count": session_other_ws_count,
         "subagent_count": len(host_subagents),
     }
 

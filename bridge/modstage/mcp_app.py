@@ -922,8 +922,11 @@ def _caller_conv(meta_conv: str = "") -> str:
     if meta_conv and meta_conv != "__all__":
         return meta_conv.strip()
     env_ws = _norm_cwd(os.environ.get("ANTIGRAVITY_WORKSPACE")) if os.environ.get("ANTIGRAVITY_WORKSPACE") else ""
-    work = env_ws or POOL.default_cwd(None)
-    return antigravity_telemetry.active_conversation_id(work) if work else antigravity_telemetry.active_conversation_id("")
+    if env_ws:
+        cid = antigravity_telemetry.active_conversation_id(env_ws)
+        if cid:
+            return cid
+    return antigravity_telemetry.active_conversation_id("")
 
 
 def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict | None = None) -> dict:
@@ -1004,10 +1007,14 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             return {"content": [{"type": "text", "text": "cwd is required to start an agent"}], "isError": True}
         if _is_forbidden_cwd(work_cwd):
             return {"content": [{"type": "text", "text": f"Refused: {work_cwd} cannot be /, $HOME, or the plugin folder"}], "isError": True}
-        # C2: Never trust model-supplied host_session_id on stage_start
-        host_sid = str(args.get("host_session_id") or "").strip() if name == "app_start" else meta_conv
-        if not host_sid or host_sid == "__all__":
-            host_sid = antigravity_telemetry.active_conversation_id(work_cwd)
+        # C2: Never trust model-supplied host_session_id or child cwd on stage_start;
+        # resolve caller conversation identically to stage_status/stage_wait/stage_send.
+        if name == "app_start":
+            host_sid = str(args.get("host_session_id") or "").strip()
+            if not host_sid or host_sid == "__all__":
+                host_sid = antigravity_telemetry.active_conversation_id(work_cwd) or _caller_conv("")
+        else:
+            host_sid = _caller_conv(meta_conv)
         client = POOL.for_cwd(work_cwd)
         if not host_sid:
             # Ensure runs launched in folders with no matching Antigravity conversation still persist in history
@@ -1114,16 +1121,16 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         client = POOL.for_run(rid, args.get("cwd"))
         out = client.call("POST", f"/runs/{urllib.parse.quote(rid)}/close", {})
-        if name == "app_close":
+        if name == "app_close" and out.get("error") and "no run" in str(out.get("error")).lower():
+            # Already archived (not in live RUNS): dismiss it from Completed history
             dismiss_res = client.call("POST", f"/history/{urllib.parse.quote(rid)}/dismiss", {})
-            if out.get("error") and "no run" in str(out.get("error")).lower():
-                d_err = str(dismiss_res.get("error") or "").lower()
-                if not d_err:
-                    out = dismiss_res or {"ok": "dismissed archived run"}
-                elif (not isinstance(client, BridgeClient)) or ("not found" in d_err):
-                    # Backwards-compatible fallback when attached to a pre-api-2 bridge without /history/<rid>/dismiss
-                    history.dismiss_run(HOME, rid)
-                    out = {"ok": "dismissed archived run"}
+            d_err = str(dismiss_res.get("error") or "").lower()
+            if not d_err:
+                out = dismiss_res or {"ok": "dismissed archived run"}
+            elif (not isinstance(client, BridgeClient)) or ("not found" in d_err):
+                # Backwards-compatible fallback when attached to a pre-api-2 bridge without /history/<rid>/dismiss
+                history.dismiss_run(HOME, rid)
+                out = {"ok": "dismissed archived run"}
     elif name == "stage_board":
         raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""

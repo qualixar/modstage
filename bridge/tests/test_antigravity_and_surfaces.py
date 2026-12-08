@@ -2183,6 +2183,117 @@ class Ep4ExtensionTests(unittest.TestCase):
                 else:
                     os.environ["MODSTAGE_HOME"] = old_mod_home
 
+    def test_cross_folder_stage_start_session_scoping_and_closed_history(self):
+        """Hotfix regression: cross-folder stage_start keeps caller conversation, $HOME never steals subdirs, closed runs stay out of Runs."""
+        from modstage import antigravity_telemetry, history, registry, run, telemetry_service
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_main = Path(tmp) / "Agentic_official"
+            ws_ext = Path(tmp) / "Desktop" / "Launch-Kit"
+            ws_main.mkdir(parents=True)
+            ws_ext.mkdir(parents=True)
+
+            # 1) stage_start in an external folder uses _caller_conv (same as stage_wait), never poisoning ownership
+            class _FakeClient:
+                peer = "antigravity:test"
+                session_id = "sess-1"
+
+                def call(self, method, path, body=None, **_kw):
+                    if path == "/runs" and method == "POST":
+                        return {"id": "run-ext-1", **body}
+                    if path.startswith("/runs/run-ext-1/wait"):
+                        return {"id": "run-ext-1", "status": "idle", "final_text": "done"}
+                    if path == "/runs/run-ext-1/close":
+                        return {"ok": "closed"}
+                    if path == "/history/run-ext-1/dismiss":
+                        return {"ok": "dismissed"}
+                    return {"ok": True}
+
+            pool = mcp_app.SessionPool()
+            fake = _FakeClient()
+
+            def _fake_active(ws=""):
+                if ws and os.path.realpath(ws) == os.path.realpath(str(ws_ext)):
+                    return "stale-home-conv"
+                return "conv-main-75f0"
+
+            with mock.patch.object(mcp_app, "POOL", pool), \
+                 mock.patch.object(pool, "for_cwd", return_value=fake), \
+                 mock.patch.object(pool, "for_run", return_value=fake), \
+                 mock.patch.object(mcp_app.antigravity_telemetry, "active_conversation_id", side_effect=_fake_active), \
+                 mock.patch.dict(os.environ, {"ANTIGRAVITY_WORKSPACE": str(ws_main)}):
+                started = mcp_app.handle_tool("stage_start", {"engine": "grok", "prompt": "audit", "cwd": str(ws_ext)})
+                self.assertFalse(started["isError"])
+                self.assertEqual(started["structuredContent"]["host_session_id"], "conv-main-75f0")
+                # stage_wait from the same conversation MUST NOT refuse its own run
+                waited = mcp_app.handle_tool("stage_wait", {"run_id": "run-ext-1", "timeout_s": 5})
+                self.assertFalse(waited["isError"])
+
+            # 2) telemetry_service reports session_other_workspace_count when a live run in active session is in another folder
+            snap = telemetry_service.build_snapshot(
+                [
+                    {
+                        "id": "run-ext-1",
+                        "engine": "grok",
+                        "cwd": str(ws_ext),
+                        "host_session_id": "conv-main-75f0",
+                        "status": "running",
+                        "usage": {},
+                    }
+                ],
+                Path(tmp),
+                owner_surface="antigravity",
+                workspace=str(ws_main),
+                merge_history=False,
+                host_telemetry_fn=lambda _ws, conversation_id="": {
+                    "available": True,
+                    "conversation_id": "conv-main-75f0",
+                    "workspace": str(ws_main),
+                    "title": "Main",
+                    "recent_sessions": [],
+                    "subagent_runs": [],
+                },
+            )
+            self.assertEqual(snap["telemetry"]["scope"]["session_other_workspace_count"], 1)
+
+            # 3) Closing a live CLI archives it into Completed (preserving spend/metrics); dismissing removes it
+            hist_home = Path(tmp) / "hist_home"
+            hist_home.mkdir()
+            old_runs_dir = run.RUNS_DIR
+            run.RUNS_DIR = hist_home / "runs"
+            try:
+                spec = dict(next(a for a in registry.BUILTIN if a["id"] == "grok"))
+                r_closed = run.Run(spec, "closed cli", str(ws_main), "grok", "Closed run", host_session_id="conv-main-75f0")
+                r_closed.set(status="done", activity="closed")
+                r_closed.close_log()
+                archived = history.list_runs(hist_home, antigravity_only=True)
+                self.assertEqual(len(archived), 1)
+                self.assertTrue(archived[0]["archived"])
+                history.dismiss_run(hist_home, r_closed.id)
+                self.assertEqual(history.list_runs(hist_home, antigravity_only=True), [])
+            finally:
+                run.RUNS_DIR = old_runs_dir
+
+            # 4) $HOME conversation in Antigravity summaries DB must NEVER match a subdirectory via enclosing match
+            ag_dir = Path(tmp) / "ag_home"
+            ag_dir.mkdir()
+            db_path = ag_dir / "conversation_summaries.db"
+            home_real = os.path.realpath(str(Path.home()))
+            con = sqlite3.connect(str(db_path))
+            con.execute(
+                "CREATE TABLE conversations (id TEXT, title TEXT, step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT)"
+            )
+            con.execute(
+                "INSERT INTO conversations VALUES (?, ?, ?, ?, ?)",
+                ("stale-home-id", "Old Home", 5, "2026-11-30T00:00:00Z", json.dumps([f"file://{home_real}"])),
+            )
+            con.commit()
+            con.close()
+            sub_under_home = os.path.join(home_real, "Desktop", "NonExistentSubdirForTest")
+            with mock.patch.object(antigravity_telemetry, "AGY_DATA_DIR", ag_dir):
+                res = antigravity_telemetry.collect_host_telemetry(workspace=sub_under_home, conversation_id="")
+                self.assertNotEqual(res.get("conversation_id"), "stale-home-id")
+
 
 if __name__ == "__main__":
     unittest.main()

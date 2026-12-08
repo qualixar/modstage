@@ -7,6 +7,7 @@ import { StageTab } from './components/StageTab';
 import { TelemetryTab } from './components/TelemetryTab';
 import { TopBar } from './components/TopBar';
 import type { EventRow, StatePayload, TabId } from './types';
+import { classifyRun } from './utils';
 
 function ModStageApp() {
   const [tab, setTab] = useState<TabId>('stage');
@@ -29,6 +30,8 @@ function ModStageApp() {
   const hydratedRef = useRef<boolean>(false);
   const lastSeqRef = useRef<number>(0);
   const resetCountRef = useRef<number>(0);
+  const userSelectedRef = useRef<boolean>(false);
+  const userDismissedRef = useRef<boolean>(false);
   const paramsRef = useRef({
     cwd: '',
     workspace: '',
@@ -64,19 +67,40 @@ function ModStageApp() {
 
       const visibleRuns = data.scoped_runs ?? (workspace ? data.runs.filter((r) => r.cwd === workspace) : data.runs);
       const visibleSubs = data.host_subagents ?? [];
+      const activeCli = visibleRuns.filter((r) => !classifyRun(r).isCompleted);
+      const activeSub = visibleSubs.filter((r) => classifyRun(r).isWorking);
+      const bestActive =
+        activeCli.find((r) => classifyRun(r).isNeedsYou) ||
+        activeCli.find((r) => classifyRun(r).isWorking) ||
+        activeSub[0] ||
+        activeCli[activeCli.length - 1];
       const allSelectable = [...visibleRuns, ...visibleSubs];
       let nextRun = reqRun;
-      if (!nextRun && (visibleRuns.length || visibleSubs.length)) {
-        const liveCli = visibleRuns.find((r) => r.status === 'running' || r.status === 'starting');
-        const liveSub = visibleSubs.find((r) => r.status === 'running' || r.status === 'starting');
-        nextRun = (liveCli || visibleRuns[visibleRuns.length - 1] || liveSub || visibleSubs[0]).id;
+      const curSelObj = allSelectable.find((r) => r.id === nextRun);
+      if (!nextRun && !userDismissedRef.current && (visibleRuns.length || visibleSubs.length)) {
+        nextRun = (
+          bestActive ||
+          visibleRuns[visibleRuns.length - 1] ||
+          visibleSubs[0]
+        ).id;
+        paramsRef.current.selectedRun = nextRun;
+        lastSeqRef.current = 0;
+        setSelectedRun(nextRun);
+        setEvents([]);
+      } else if (!userSelectedRef.current && !userDismissedRef.current && bestActive && curSelObj && classifyRun(curSelObj).isCompleted) {
+        nextRun = bestActive.id;
         paramsRef.current.selectedRun = nextRun;
         lastSeqRef.current = 0;
         setSelectedRun(nextRun);
         setEvents([]);
       } else if (nextRun && !allSelectable.some((r) => r.id === nextRun)) {
-        const liveSub = visibleSubs.find((r) => r.status === 'running' || r.status === 'starting');
-        nextRun = visibleRuns[0]?.id || liveSub?.id || visibleSubs[0]?.id || '';
+        userSelectedRef.current = false;
+        userDismissedRef.current = false;
+        nextRun =
+          bestActive?.id ||
+          visibleRuns[visibleRuns.length - 1]?.id ||
+          visibleSubs[0]?.id ||
+          '';
         paramsRef.current.selectedRun = nextRun;
         lastSeqRef.current = 0;
         setSelectedRun(nextRun);
@@ -200,6 +224,8 @@ function ModStageApp() {
   const handleWorkspaceChange = (ws: string) => {
     pollGenRef.current += 1;
     lastSeqRef.current = 0;
+    userSelectedRef.current = false;
+    userDismissedRef.current = false;
     paramsRef.current.cwd = ws || '';
     paramsRef.current.workspace = ws;
     paramsRef.current.sessionId = '';
@@ -216,6 +242,8 @@ function ModStageApp() {
   const handleSessionChange = (sid: string) => {
     pollGenRef.current += 1;
     lastSeqRef.current = 0;
+    userSelectedRef.current = false;
+    userDismissedRef.current = false;
     paramsRef.current.sessionId = sid;
     paramsRef.current.selectedRun = '';
     setScopePending(true);
@@ -227,13 +255,26 @@ function ModStageApp() {
   };
 
   const handleSelectRun = (rid: string) => {
-    if (rid === selectedRun) return;
+    if (rid === selectedRun && !userDismissedRef.current) return;
     pollGenRef.current += 1;
     lastSeqRef.current = 0;
+    userSelectedRef.current = true;
+    userDismissedRef.current = false;
     paramsRef.current.selectedRun = rid;
     setSelectedRun(rid);
     setEvents([]);
     void refresh(true);
+  };
+
+  const handleCloseView = () => {
+    pollGenRef.current += 1;
+    lastSeqRef.current = 0;
+    userSelectedRef.current = false;
+    userDismissedRef.current = true;
+    paramsRef.current.selectedRun = '';
+    setSelectedRun('');
+    setStreamExpanded(false);
+    setEvents([]);
   };
 
   const runSafely = async (fn: () => Promise<void>) => {
@@ -307,12 +348,14 @@ function ModStageApp() {
           scopedInbox={scopedInbox}
           selectedRunId={selectedRun}
           onSelectRun={handleSelectRun}
+          onCloseView={handleCloseView}
           events={events}
           partial={state.detail?.partial || ''}
           workspaceFilter={workspaceFilter}
           sessionId={sessionId}
           scopePending={scopePending}
           onShowAllSessionRuns={() => handleSessionChange('__all__')}
+          onShowAllWorkspaces={() => handleWorkspaceChange('')}
           onStartRun={(args) =>
             runSafely(async () => {
               const effectiveHostSid =
@@ -323,6 +366,8 @@ function ModStageApp() {
               });
               pollGenRef.current += 1;
               lastSeqRef.current = 0;
+              userSelectedRef.current = true;
+              userDismissedRef.current = false;
               paramsRef.current.selectedRun = started.id || '';
               setSelectedRun(started.id || '');
               setEvents([]);
@@ -368,6 +413,7 @@ function ModStageApp() {
           }
           streamExpanded={streamExpanded}
           onToggleExpandStream={() => setStreamExpanded((v) => !v)}
+          onExitExpand={() => setStreamExpanded(false)}
         />
       )}
 
