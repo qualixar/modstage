@@ -6,7 +6,7 @@
 // outside its card or over a neighbour, from the narrowest pane (240 px) to the widest (1400 px).
 import type { RunView, StageProps } from './stage.tsx'
 import { BAD, OK, STATUS, WARN, colourOf } from './palette.ts'
-import { autonomyLabel, elapsed, kTok, pct, shortPath, steerLabel, totals } from './format.ts'
+import { autonomyLabel, cacheHit, elapsed, kTok, pct, shortPath, steerLabel, totals } from './format.ts'
 import { bar, fitText, logoMark, pill, robot, robotState, svgDoc, text, textWidth, xml } from './vector.ts'
 import { engineDots } from './runs.ts'
 
@@ -214,7 +214,8 @@ function infoCard(p: StageProps, run: RunView, W: number): Part {
     body.push(text(x0, y, fitText(`context ${used}`, 11, room), { cls: 'tx', size: 11 }))
   }
   y += 22
-  const usage = `in ${kTok(run.usage.input)} (${kTok(run.usage.cached)} cached) · out ${kTok(run.usage.output)}` +
+  const hit = cacheHit(run.usage)
+  const usage = `in ${kTok(run.usage.input)} (${kTok(run.usage.cached)} cached${hit != null ? `, ${hit}% hit` : ''}) · out ${kTok(run.usage.output)}` +
     (run.usage.reasoning ? ` (${kTok(run.usage.reasoning)} thinking)` : '') +
     (run.usage.cost_usd != null ? ` · ≈$${run.usage.cost_usd.toFixed(2)} at API price` : '')
   body.push(text(x0, y, fitText(usage, 11, room), { cls: 't3', size: 11 }))
@@ -245,7 +246,7 @@ export function headParts(p: StageProps, W: number): HeadLayout {
   out.push(part('hd-top', header(p, W), W, `ModStage: ${p.runs.length} run${p.runs.length === 1 ? '' : 's'}`))
   const note = notice(p, W)
   if (note) out.push(part('hd-note', note, W, `Bridge problem: ${p.problem}`))
-  out.push(part('hd-tiles', tiles(p, W), W, `${t.working} working, ${t.waiting} waiting on you, ${t.finished} finished`))
+  if (!p.hideTiles) out.push(part('hd-tiles', tiles(p, W), W, `${t.working} working, ${t.waiting} waiting on you, ${t.finished} finished`))
   if (run) {
     const waiting = run.pending?.length ?? 0
     const compact = W < 360

@@ -15,8 +15,10 @@ export type NativeAction =
   | { type: 'interrupt'; id: string }
   | { type: 'jump'; id: string }
   | { type: 'close'; id: string }
-  | { type: 'launch'; engine: string; prompt: string; autonomy: 'ask' | 'auto'; model: string; effort?: string }
+  | { type: 'launch'; engine: string; prompt: string; autonomy: 'ask' | 'auto'; model: string; effort?: string; cwd?: string }
   | { type: 'pickAgent'; engine: string }
+  | { type: 'pickAutonomy'; autonomy: 'ask' | 'auto' }
+  | { type: 'confirmClose'; id: string }
   | { type: 'pickModel'; model: string }
   | { type: 'pickEffort'; effort: string }
 
@@ -40,13 +42,16 @@ export function pressKey(a: { type: string } & Record<string, any>): string {
     case 'launch': return `launch-start|${a.engine}`
     case 'send': return `${a.via ? `q:${a.via}` : 'send-btn'}|${a.id}`
     case 'interrupt': case 'close': case 'jump': return `${a.type}|${a.id}`
+    case 'refreshModels': return 'tool:models'
+    case 'restartBridge': return a.confirmed ? 'tool:restart' : ''
+    case 'boardPost': return 'board-post'
     default: return ''
   }
 }
 
 /** The box whose draft an action empties once it has gone through. */
 export function draftKeyOf(a: { type: string } & Record<string, any>): string {
-  return a.type === 'send' && !a.via ? `say:${a.id}` : a.type === 'launch' ? `launch:${a.engine}` : ''
+  return a.type === 'send' && !a.via ? `say:${a.id}` : a.type === 'launch' ? `launch:${a.engine}` : a.type === 'boardPost' ? 'board-post' : ''
 }
 
 // What a person typed into a box and has not sent yet, per box, kept in this module so a redraw (a poll, a click on
@@ -78,6 +83,8 @@ const BAD = '#F7768E'
 const LINE = '#45475A'
 const LABEL_W = 9 // the shared label column of every labelled row
 const MAX_CHIPS = 10
+// agents whose CLI runs headless and cannot ask before a risky step (ModStage refuses those steps in Ask mode instead)
+const HEADLESS = new Set(['antigravity', 'claude', 'qoder'])
 const TASK_ROWS = 4
 const MESSAGE_ROWS = 3
 
@@ -197,8 +204,16 @@ function picker(el: any, ready: StageAgent[], missing: StageAgent[], picked: str
 
 /** Start a run in one click: every installed agent is a button, always visible. Clicking one opens
  *  its task box right below; clicking it again (or Cancel) closes it. Runs start in safe (ask) mode. */
+/** What the launcher starts a run with besides the agent, model and effort. `folder` is the session's own folder (the
+ *  default); a path typed into the folder box replaces it. */
+export type LaunchOpts = { autonomy?: 'ask' | 'auto'; folder?: string }
+
+/** Where the folder box keeps what was typed (one box, shared by every agent: the folder is the task's, not the agent's). */
+export const FOLDER_DRAFT = 'launch-cwd'
+
 export function drawLauncher(el: any, agents: StageAgent[], picked: string, model: string, canType: boolean,
-                             act: (a: NativeAction) => void, effort = '', pressed: Pressed = {}, look: Look = TERMINAL) {
+                             act: (a: NativeAction) => void, effort = '', pressed: Pressed = {}, look: Look = TERMINAL,
+                             opts: LaunchOpts = {}) {
   const { Box, Text, Button } = el
   const Input = el.Input
   const ready = agents.filter(a => a.installed)
@@ -211,7 +226,9 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
   const submit = (a: StageAgent, v: string) => {
     const prompt = v.trim()
     if (!prompt) return
-    act({ type: 'launch', engine: a.id, prompt, autonomy: 'ask', model, effort }) // the draft is emptied once it has started
+    const cwd = draftOf(FOLDER_DRAFT).trim()
+    const autonomy = a.protocol === 'subagent' ? 'ask' : (opts.autonomy ?? 'ask')
+    act({ type: 'launch', engine: a.id, prompt, autonomy, model, effort, ...(cwd ? { cwd } : {}) }) // the draft is emptied once it has started
   }
   return (
     <Box key="launcher" flexDirection="column" borderStyle="round" borderColor={agent?.color ?? LINE} paddingX={1} rowGap={1}>
@@ -250,12 +267,14 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
         <Box key={`task:${agent.id}`} flexDirection="column" rowGap={1}>
           <Text wrap="truncate-end">
             <Text color={agent.color ?? '#CDD6F4'} bold>{agent.name}</Text>
-            <Text dimColor>  ·  {agent.steer === 'native' ? 'you can steer it mid-turn' : 'your messages queue until its turn ends'}
-              {'  ·  works in this session\'s folder, asks before risky steps'}</Text>
+            <Text dimColor>  ·  {agent.steer === 'native' ? 'you can steer it mid-turn' : 'your messages queue until its turn ends'}</Text>
           </Text>
+          {signIn(el, agent)}
           {agent.note ? <Text color={WARN} wrap="wrap">⚠ {agent.note}</Text> : null}
           {drawModels(el, agent, model, act)}
           {drawEfforts(el, agent, model, effort, act)}
+          {agent.protocol === 'subagent' ? null : drawAutonomy(el, agent, opts.autonomy ?? 'ask', act)}
+          {canType && Input && agent.protocol !== 'subagent' ? drawFolder(el, opts.folder ?? '') : null}
           {canType && Input ? (
             <Box key={`taskbox:${agent.id}`} flexDirection="column">
               <Box flexDirection="row"><Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -274,6 +293,51 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           </Box>
         </Box>
       ) : null}
+    </Box>
+  )
+}
+
+/** One line saying whether the agent's CLI is signed in, from the bridge's own check (`claude auth status`,
+ *  `qodercli status`). Nothing for CLIs that have no fast local check. */
+export function signIn(el: any, a: StageAgent) {
+  const { Text } = el
+  if (a.logged_in === false) {
+    return <Text key={`auth:${a.id}`} color={BAD} wrap="wrap">✗ {a.name} is not signed in.{a.login_cmd ? ` Run \`${a.login_cmd}\` in a terminal, then press ↻ Models.` : ''}</Text>
+  }
+  if (a.logged_in === true) return <Text key={`auth:${a.id}`} color={OK} wrap="truncate-end">✓ {a.auth_hint || 'signed in'}</Text>
+  return null
+}
+
+/** Ask or Auto for the run. Ask is the default; Auto answers the agent's approvals itself (except edits to a file
+ *  another agent holds), so it says so in the warning colour. */
+function drawAutonomy(el: any, agent: StageAgent, autonomy: 'ask' | 'auto', act: (a: NativeAction) => void) {
+  const { Box, Text, Button } = el
+  const headless = HEADLESS.has(agent.id)
+  const askText = headless ? 'cannot ask you: refuses what needs permission' : 'its risky steps wait for you in Needs you'
+  return (
+    <Box key={`autonomy:${agent.id}`} flexDirection="column">
+      {row(el, `autonomy:${agent.id}`, 'mode', [
+        <Button key="autonomy:ask" label={`${autonomy === 'ask' ? '● ' : ''}Ask`} variant={autonomy === 'ask' ? 'primary' : undefined}
+          onPress={() => act({ type: 'pickAutonomy', autonomy: 'ask' })} />,
+        <Button key="autonomy:auto" label={`${autonomy === 'auto' ? '● ' : ''}Auto`} variant={autonomy === 'auto' ? 'primary' : undefined}
+          onPress={() => act({ type: 'pickAutonomy', autonomy: autonomy === 'auto' ? 'ask' : 'auto' })} />,
+      ])}
+      {autonomy === 'auto'
+        ? <Text key="autonomy-note" color={WARN} wrap="wrap">⚠ Auto: {agent.name} runs every step without asking. Point it at a folder you can afford to change, ideally a git worktree.</Text>
+        : <Text key="autonomy-note" dimColor wrap="truncate-end">Ask: {askText}</Text>}
+    </Box>
+  )
+}
+
+/** The folder the run works in: the session's folder unless a path is typed here. */
+function drawFolder(el: any, folder: string) {
+  const { Box, Input } = el
+  return (
+    <Box key="folder" flexDirection="row">
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>
+        <Input key="launch-folder" rows={1} submitLabel="Set" placeholder={`folder: ${folder || "this session's folder"} (type another absolute path to change it)`}
+          {...asValue(draftOf(FOLDER_DRAFT))} onInput={(v: string) => setDraft(FOLDER_DRAFT, v)} onSubmit={(v: string) => setDraft(FOLDER_DRAFT, v)} />
+      </Box>
     </Box>
   )
 }
@@ -328,7 +392,23 @@ function drawEfforts(el: any, agent: StageAgent, model: string, effort: string, 
 }
 
 /** The message box for the selected run. */
-export function drawComposer(el: any, run: RunSummary, canType: boolean, act: (a: NativeAction) => void, pressed: Pressed = {}, look: Look = TERMINAL) {
+/** Close, in two steps for a bridge run (it ends the agent and drops its log): the first press asks, the second closes.
+ *  A Claude subagent's tab only goes away, so it closes at once. */
+function closeButtons(el: any, run: RunSummary, act: (a: NativeAction) => void, pressed: Pressed, confirming: string) {
+  const { Button } = el
+  if (run.steer === 'message') {
+    return press(el, { key: 'close', slot: `close|${run.id}`, label: '✕ Close tab', busy: 'Closing…', done: '✓ Closed', pressed, onPress: () => act({ type: 'close', id: run.id }) })
+  }
+  if (confirming !== run.id) {
+    return <Button key="close" label="✕ Close run" onPress={() => act({ type: 'confirmClose', id: run.id })} />
+  }
+  return [
+    press(el, { key: 'close-yes', slot: `close|${run.id}`, label: '✕ Yes, end it', busy: 'Closing…', done: '✓ Closed', pressed, variant: 'primary', onPress: () => act({ type: 'close', id: run.id }) }),
+    <Button key="close-keep" label="Keep it" onPress={() => act({ type: 'confirmClose', id: '' })} />,
+  ]
+}
+
+export function drawComposer(el: any, run: RunSummary, canType: boolean, act: (a: NativeAction) => void, pressed: Pressed = {}, look: Look = TERMINAL, confirming = '') {
   const { Box, Text, Button } = el
   const Input = el.Input
   const colour = run.color ?? ENGINE[run.engine] ?? '#CDD6F4'
@@ -353,7 +433,7 @@ export function drawComposer(el: any, run: RunSummary, canType: boolean, act: (a
         <Box flexDirection="row" columnGap={1}>
           {running && run.steer !== 'message'
             ? press(el, { key: 'interrupt', slot: `interrupt|${run.id}`, label: '◼ Interrupt', busy: 'Interrupting…', done: '✓ Interrupted', pressed, onPress: () => act({ type: 'interrupt', id: run.id }) }) : null}
-          {press(el, { key: 'close', slot: `close|${run.id}`, label: '✕ Close run', busy: 'Closing…', done: '✓ Closed', pressed, onPress: () => act({ type: 'close', id: run.id }) })}
+          {closeButtons(el, run, act, pressed, confirming)}
         </Box>
       </Box>
     )
@@ -411,8 +491,7 @@ export function drawComposer(el: any, run: RunSummary, canType: boolean, act: (a
         <Box flexDirection="row" columnGap={1}>
           {running && run.steer !== 'message'
             ? press(el, { key: 'interrupt', slot: `interrupt|${run.id}`, label: '◼ Interrupt', busy: 'Interrupting…', done: '✓ Interrupted', pressed, onPress: () => act({ type: 'interrupt', id: run.id }) }) : null}
-          {press(el, { key: 'close', slot: `close|${run.id}`, label: run.steer === 'message' ? '✕ Close tab' : '✕ Close run', busy: 'Closing…', done: '✓ Closed', pressed,
-            onPress: () => act({ type: 'close', id: run.id }) })}
+          {closeButtons(el, run, act, pressed, confirming)}
         </Box>
       </Box>
     </Box>
@@ -437,6 +516,7 @@ export function drawSetup(el: any, agents: StageAgent[]) {
           <Text color={a.installed ? (a.color ?? ENGINE[a.id] ?? '#CDD6F4') : '#585B70'}>{a.installed ? '●' : '○'} {a.name.padEnd(12)}</Text>
           <Text dimColor> {a.installed ? (a.version || 'installed') : `not installed. ${installLine(a)}`}</Text>
           <Text dimColor>  ·  {a.steer === 'native' ? 'steerable' : 'queued messages'}</Text>
+          {a.installed && a.logged_in === false ? <Text color={BAD}>  ·  not signed in{a.login_cmd ? `: run ${a.login_cmd}` : ''}</Text> : null}
           {a.note ? <Text color={WARN}>  ·  {a.note}</Text> : null}
         </Text>
       ))}

@@ -78,6 +78,12 @@ export type StageAgent = {
   default_model?: string
   /** whether a model can be passed at start */
   takes_model?: boolean
+  /** signed in to its CLI: true, false, or null/absent when the CLI has no fast local check */
+  logged_in?: boolean | null
+  /** what the sign-in check found, e.g. "Signed in (max)" */
+  auth_hint?: string
+  /** the command that signs in, e.g. "claude auth login" */
+  login_cmd?: string
 }
 
 declare module 'claude-code' {
@@ -98,6 +104,21 @@ declare module 'claude-code' {
       launchModel: string
       /** the thinking effort picked in the launcher ('' = the CLI's own default) */
       launchEffort: string
+      /** Ask or Auto picked in the launcher; back to ask after every start */
+      launchAutonomy: 'ask' | 'auto'
+      /** what the panel shows: blocks hidden or opened, the stream filter and search, the restart question, the board's addressee */
+      view: {
+        hide: Array<'launcher' | 'tiles' | 'telemetry' | 'board'>
+        open: Array<'launcher' | 'tiles' | 'telemetry' | 'board'>
+        filter: 'all' | 'messages' | 'tools' | 'edits' | 'thinking' | 'problems'
+        search: string
+        confirmRestart: boolean
+        boardTo: string
+      }
+      /** the folder's board as last read for its section (null until read) */
+      board: { workspace?: string; agents?: Array<Record<string, any>>; claims?: Array<Record<string, any>>; log?: string[]; mail?: Array<Record<string, any>>; error?: string } | null
+      /** the run whose Close asks to be confirmed ('' for none) */
+      closing: string
       pressed: Record<string, 'busy' | 'done'>
       answered: Record<string, { engine: string; title: string; choice: 'allow' | 'allow_session' | 'deny' }>
       /** transcript rows the person expanded, as `runId:seq` */

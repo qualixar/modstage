@@ -14,6 +14,7 @@ import json
 import os
 import time
 import secrets
+import signal
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -617,7 +618,25 @@ def _keeper() -> None:
                 pass
 
 
+def stop_all_runs() -> int:
+    """End every run's agent process (a restart or a plain kill must not leave agent CLIs running with no bridge)."""
+    stopped = 0
+    for run in list(RUNS.values()):
+        try:
+            close_run(run)
+            stopped += 1
+        except Exception:
+            pass
+    return stopped
+
+
+def _on_term(_signum, _frame) -> None:
+    stop_all_runs()
+    os._exit(0)
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _on_term)
     history.mark_orphans_done(HOME)
     threading.Thread(target=_keeper, daemon=True).start()
     threading.Thread(target=MESH.enable, daemon=True).start()

@@ -22,7 +22,10 @@ export const steerLabel = (r: RunView): string => (r.steer === 'native' ? 'steer
 export function autonomyLabel(r: RunView): { text: string; warn: boolean } {
   if (r.autonomy === 'auto') return { text: 'autonomous', warn: true }
   if (r.steer === 'watch') return { text: 'Claude subagent', warn: false }
-  return { text: r.engine === 'antigravity' ? 'read-only' : 'asks first', warn: false }
+  if (r.engine === 'antigravity') return { text: 'read-only', warn: false }
+  // headless print CLIs cannot ask: in ask mode what needs permission is refused (a Claude Code subagent tab steers by message and uses Claude Code's own prompts)
+  if ((r.engine === 'claude' || r.engine === 'qoder') && r.steer !== 'message') return { text: 'refuses risky steps', warn: false }
+  return { text: 'asks first', warn: false }
 }
 
 /** The totals the stat tiles show. */
@@ -35,4 +38,58 @@ export function totals(runs: RunView[]) {
     if (r.usage.cost_usd != null) { usd += r.usage.cost_usd; priced = true }
   }
   return { working, waiting, finished, usd, priced }
+}
+
+/** Share of input tokens served from the prompt cache, 0-100 with one decimal, or null with no input. Input is inclusive
+ *  (the bridge adds cached tokens into it for every engine), so cached can never exceed it. */
+export function cacheHit(u: { input: number; cached: number }): number | null {
+  const input = Math.max(u.cached || 0, u.input || 0)
+  return input > 0 ? Math.round((1000 * (u.cached || 0)) / input) / 10 : null
+}
+
+export type ModelRow = {
+  engine: string; name: string; colour: string; model: string; runs: number
+  input: number; cached: number; output: number; reasoning: number
+  contextUsed: number; contextWindow: number | null; cost: number | null; hit: number | null
+}
+export type Telemetry = {
+  runs: number; input: number; cached: number; output: number; reasoning: number
+  hit: number | null; peak: number | null; cost: number | null; costComplete: boolean; perModel: ModelRow[]
+}
+
+/** The telemetry the Antigravity panel shows, for this session's runs: the same math as the bridge's usage_totals
+ *  (telemetry_service.py), done here so Claude's own subagents count too and no extra request is needed. */
+export function telemetry(runs: RunView[]): Telemetry {
+  const rows = new Map<string, ModelRow>()
+  let input = 0, cached = 0, output = 0, reasoning = 0, peak: number | null = null, cost = 0, priced = 0
+  for (const r of runs) {
+    const u = r.usage
+    const c = Math.max(0, u.cached || 0)
+    const i = Math.max(c, u.input || 0)
+    const o = Math.max(0, u.output || 0)
+    const th = Math.max(0, u.reasoning || 0)
+    input += i; cached += c; output += o; reasoning += th
+    // one decimal, as the bridge's usage_totals rounds it (pct() is the card's whole number)
+    const p = u.context_window ? Math.round(Math.min(1000, (1000 * (u.context_used || 0)) / u.context_window)) / 10 : null
+    if (p != null) peak = peak == null ? p : Math.max(peak, p)
+    if (u.cost_usd != null) { cost += u.cost_usd; priced++ }
+    const key = `${r.engine}\u0000${r.model || 'default'}`
+    const row = rows.get(key) ?? {
+      engine: r.engine, name: r.name ?? r.engine, colour: r.color ?? '', model: r.model || 'default', runs: 0,
+      input: 0, cached: 0, output: 0, reasoning: 0, contextUsed: 0, contextWindow: null, cost: null, hit: null,
+    }
+    row.runs++; row.input += i; row.cached += c; row.output += o; row.reasoning += th
+    if (u.context_window) {
+      row.contextUsed = Math.max(row.contextUsed, u.context_used || 0)
+      row.contextWindow = Math.max(row.contextWindow ?? 0, u.context_window)
+    }
+    if (u.cost_usd != null) row.cost = Math.round(((row.cost ?? 0) + u.cost_usd) * 1e4) / 1e4
+    rows.set(key, row)
+  }
+  const perModel = [...rows.values()].map(r => ({ ...r, hit: cacheHit(r) }))
+    .sort((a, b) => b.input + b.output - (a.input + a.output))
+  return {
+    runs: runs.length, input, cached, output, reasoning, hit: cacheHit({ input, cached }), peak,
+    cost: priced ? Math.round(cost * 1e4) / 1e4 : null, costComplete: runs.length > 0 && priced === runs.length, perModel,
+  }
 }

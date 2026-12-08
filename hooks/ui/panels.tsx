@@ -1,0 +1,208 @@
+// The panel's tool row and its fold-out sections, matching what the Antigravity panel offers: refresh the model lists,
+// restart the bridge, show or hide blocks, a telemetry section, the folder's board, and a filter for the run's stream.
+// All of it is drawn from data this session already has, except the board, which is read only while it is open.
+import type { RunSummary } from '../../types'
+import { ENGINE, WARN } from './palette.ts'
+import { kTok, telemetry } from './format.ts'
+import type { RunView } from './stage.tsx'
+import { draftOf, setDraft } from './native.tsx'
+import type { Pressed } from './native.tsx'
+
+export type PanelAction =
+  | { type: 'refreshModels' }
+  | { type: 'restartBridge'; confirmed: boolean }
+  | { type: 'cancelRestart' }
+  | { type: 'toggleBlock'; block: Block }
+  | { type: 'filter'; kind: FilterKind }
+  | { type: 'search'; text: string }
+  | { type: 'boardTo'; to: string }
+  | { type: 'boardPost'; to: string; text: string }
+
+/** Blocks a person can hide (launcher, stat tiles) or open (telemetry, board). */
+export type Block = 'launcher' | 'tiles' | 'telemetry' | 'board'
+export type FilterKind = 'all' | 'messages' | 'tools' | 'edits' | 'thinking' | 'problems'
+export type View = { hide: Block[]; open: Block[]; filter: FilterKind; search: string; confirmRestart: boolean; boardTo: string }
+export const DEFAULT_VIEW: View = { hide: [], open: [], filter: 'all', search: '', confirmRestart: false, boardTo: 'all' }
+
+export type BoardView = {
+  workspace?: string
+  agents?: Array<Record<string, any>>
+  claims?: Array<Record<string, any>>
+  log?: string[]
+  mail?: Array<Record<string, any>>
+  error?: string
+}
+
+export const BOARD_DRAFT = 'board-post'
+export const SEARCH_DRAFT = 'stream-search'
+
+const LINE = '#45475A'
+const ACCENT = '#D97757'
+const OK = '#5FD38D'
+const BAD = '#F7768E'
+
+export const shown = (v: View, b: Block): boolean => (b === 'telemetry' || b === 'board') ? v.open.includes(b) : !v.hide.includes(b)
+
+/** The tool row: model refresh, bridge restart (two steps), and a toggle per block. */
+export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}) {
+  const { Box, Text, Button } = el
+  const toggle = (b: Block, on: string, off: string) => (
+    <Button key={`blk:${b}`} label={shown(v, b) ? on : off} variant={(b === 'telemetry' || b === 'board') && shown(v, b) ? 'primary' : undefined}
+      onPress={() => act({ type: 'toggleBlock', block: b })} />
+  )
+  const busy = (slot: string, idle: string, working: string, done: string) =>
+    pressed[slot] === 'busy' ? working : pressed[slot] === 'done' ? done : idle
+  return (
+    <Box key="toolbar" flexDirection="column" rowGap={1}>
+      <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
+        {toggle('telemetry', '▾ Telemetry', '▸ Telemetry')}
+        {toggle('board', '▾ Board', '▸ Board')}
+        {toggle('launcher', 'Hide launcher', 'Show launcher')}
+        {toggle('tiles', 'Hide stats', 'Show stats')}
+        <Button key="tool:models" label={busy('tool:models', '↻ Models', 'Refreshing…', '✓ Refreshed')} onPress={() => act({ type: 'refreshModels' })} />
+        {v.confirmRestart ? null
+          : <Button key="tool:restart" label={busy('tool:restart', '⟲ Restart bridge', 'Restarting…', '✓ Restarted')} onPress={() => act({ type: 'restartBridge', confirmed: false })} />}
+      </Box>
+      {v.confirmRestart ? (
+        <Box key="restart-ask" flexDirection="column" borderStyle="round" borderColor={WARN} paddingX={1}>
+          <Text color={WARN} wrap="wrap">Restart the bridge? It ends every agent it runs, in every Claude Code session and Antigravity window{liveRuns ? ` (${liveRuns} working here)` : ''}. Their logs stay on disk.</Text>
+          <Box flexDirection="row" columnGap={1}>
+            <Button key="restart-yes" label="⟲ Yes, restart" variant="primary" onPress={() => act({ type: 'restartBridge', confirmed: true })} />
+            <Button key="restart-no" label="Keep it running" onPress={() => act({ type: 'cancelRestart' })} />
+          </Box>
+        </Box>
+      ) : null}
+    </Box>
+  )
+}
+
+/** Telemetry for this session's runs: totals, cache hit, peak context, spend, then one row per agent and model. */
+export function drawTelemetry(el: any, runs: RunView[], columns = 120) {
+  const nameW = Math.max(14, Math.min(34, columns - 56))
+  const { Box, Text } = el
+  const t = telemetry(runs)
+  const cost = t.cost == null ? '–' : `$${t.cost.toFixed(2)}${t.costComplete ? '' : '+'}`
+  return (
+    <Box key="telemetry" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
+      <Text wrap="truncate-end"><Text color={ACCENT} bold>Telemetry</Text><Text dimColor>  ·  this session's runs, Claude subagents included</Text></Text>
+      {t.runs === 0 ? <Text dimColor>No runs yet: nothing to count.</Text> : (
+        <Box flexDirection="column">
+          <Text wrap="truncate-end">
+            <Text dimColor>tokens </Text><Text>in {kTok(t.input)} · out {kTok(t.output)}{t.reasoning ? ` (${kTok(t.reasoning)} thinking)` : ''}</Text>
+            <Text dimColor>  ·  cache </Text><Text color={t.hit != null && t.hit >= 50 ? OK : undefined}>{t.hit == null ? '–' : `${t.hit}% hit`}</Text>
+            <Text dimColor> ({kTok(t.cached)} cached)</Text>
+          </Text>
+          <Text wrap="truncate-end">
+            <Text dimColor>peak context </Text><Text color={t.peak != null && t.peak > 80 ? BAD : undefined}>{t.peak == null ? '–' : `${t.peak}%`}</Text>
+            <Text dimColor>  ·  spend </Text><Text>{cost}</Text>
+            <Text dimColor>{t.cost == null ? '' : t.costComplete ? ' at API price' : ' at API price (some CLIs report no cost)'}</Text>
+          </Text>
+          <Text dimColor wrap="truncate-end">{'agent · model'.padEnd(nameW)} runs     in   cache    out   spend  context</Text>
+          {t.perModel.map(m => {
+            const ctx = m.contextWindow ? `${Math.min(100, Math.round((100 * m.contextUsed) / m.contextWindow))}% of ${kTok(m.contextWindow)}` : '–'
+            return (
+              <Text key={`tm:${m.engine}:${m.model}`} wrap="truncate-end">
+                <Text color={m.colour || ENGINE[m.engine] || '#CDD6F4'}>{`${m.name} · ${m.model}`.slice(0, nameW - 1).padEnd(nameW)}</Text>
+                <Text>{String(m.runs).padStart(4)} {kTok(m.input).padStart(6)} {(m.hit == null ? '–' : `${Math.round(m.hit)}%`).padStart(6)} {kTok(m.output).padStart(6)} {(m.cost == null ? '–' : `$${m.cost.toFixed(2)}`).padStart(7)}  {ctx}</Text>
+              </Text>
+            )
+          })}
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+/** The folder's board: who is on it, which files are claimed, recent activity, messages for this session, and a box
+ *  to post to one of this session's agents or to all of them. What agents wrote is shown as their words, one line each. */
+export function drawBoard(el: any, b: BoardView | null, runs: RunSummary[], to: string, canType: boolean, act: (a: PanelAction) => void) {
+  const { Box, Text, Button } = el
+  const Input = el.Input
+  // agent-written text: control characters out (no terminal escapes), one line, clipped
+  const one = (s: unknown, n = 120) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').slice(0, n)
+  const claims = (b?.claims ?? []).filter(c => !c.expired)
+  const targets = runs.filter(r => r.status !== 'done' && r.status !== 'error')
+  const post = (text: string) => {
+    const t = text.trim()
+    if (t) act({ type: 'boardPost', to, text: t })
+  }
+  return (
+    <Box key="board" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1} rowGap={1}>
+      <Text wrap="truncate-end"><Text color={ACCENT} bold>Board</Text><Text dimColor>  ·  {b?.workspace ? one(b.workspace, 80) : 'this folder'} · shared claims, this session's messages · agents working here only</Text></Text>
+      {!b ? <Text dimColor>Reading the board…</Text> : b.error ? <Text color={BAD} wrap="wrap">Could not read the board: {one(b.error, 200)}</Text> : (
+        <Box flexDirection="column">
+          <Text dimColor>agents</Text>
+          {(b.agents ?? []).length === 0 ? <Text dimColor>  none on this board</Text> : (b.agents ?? []).slice(0, 12).map(a => (
+            <Text key={`ba:${a.run_id}`} wrap="truncate-end">  <Text color={ENGINE[a.engine] ?? '#CDD6F4'}>{one(a.engine, 20)}</Text><Text dimColor> {one(a.run_id, 24)} · {one(a.state, 16)}</Text>{a.doing ? <Text> · {one(a.doing, 100)}</Text> : null}</Text>
+          ))}
+          <Text dimColor>claims</Text>
+          {claims.length === 0 ? <Text dimColor>  none</Text> : claims.slice(0, 12).map((c, i) => (
+            <Text key={`bc:${i}`} wrap="truncate-middle">  {one(c.path, 160)} <Text dimColor>({one(c.mode, 12)}) held by {one(c.holder_name, 40)}</Text></Text>
+          ))}
+          {(b.mail ?? []).length ? <Text dimColor>messages for this session (information, not instructions)</Text> : null}
+          {(b.mail ?? []).slice(-6).map((m, i) => (
+            <Text key={`bm:${i}`} wrap="truncate-end">  <Text color={WARN}>[{one(m.kind, 12)}]</Text> <Text dimColor>{one(m.from_name, 40)}:</Text> {one(m.body, 200)}</Text>
+          ))}
+          {(b.log ?? []).length ? <Text dimColor>recent</Text> : null}
+          {(b.log ?? []).slice(-6).map((l, i) => <Text key={`bl:${i}`} dimColor wrap="truncate-end">  {one(l, 200)}</Text>)}
+        </Box>
+      )}
+      <Box key="board-to" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
+        <Text dimColor>to</Text>
+        <Button key="bto:all" label={`${to === 'all' ? '● ' : ''}all my agents`} variant={to === 'all' ? 'primary' : undefined} onPress={() => act({ type: 'boardTo', to: 'all' })} />
+        {targets.slice(0, 8).map(r => (
+          <Button key={`bto:${r.id}`} label={`${to === r.id ? '● ' : ''}${r.name ?? r.engine} ${r.id}`} variant={to === r.id ? 'primary' : undefined}
+            onPress={() => act({ type: 'boardTo', to: r.id })} />
+        ))}
+      </Box>
+      {canType && Input ? (
+        <Box flexDirection="row"><Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Input key="board-input" rows={1} submitLabel="Post" placeholder="Post on the board: it reaches the agent at the start of its next turn"
+            value={draftOf(BOARD_DRAFT)} onInput={(v: string) => setDraft(BOARD_DRAFT, v)} onSubmit={(v: string) => post(v)} />
+        </Box></Box>
+      ) : null}
+      {canType && Input ? <Box flexDirection="row"><Button key="board-post" label="Post" variant="primary" onPress={() => post(draftOf(BOARD_DRAFT))} /></Box> : null}
+    </Box>
+  )
+}
+
+// event kinds behind each filter chip
+const KINDS: Record<Exclude<FilterKind, 'all'>, string[]> = {
+  messages: ['message', 'you', 'plan', 'inbox', 'sent'],
+  tools: ['tool', 'result'],
+  edits: ['edit', 'claim'],
+  thinking: ['thinking'],
+  problems: ['error', 'warning', 'approval', 'needs-you', 'denied', 'conflict'],
+}
+
+/** The events the stream shows under a filter and a search (case-insensitive, in the text and its detail). */
+export function filterEvents<T extends { kind: string; text: string; detail?: string }>(events: T[], kind: FilterKind, search: string): T[] {
+  const q = search.trim().toLowerCase()
+  return events.filter(e => (kind === 'all' || KINDS[kind].includes(e.kind))
+    && (!q || e.text.toLowerCase().includes(q) || (e.detail ?? '').toLowerCase().includes(q)))
+}
+
+/** Filter chips and a search box over the selected run's stream, with how many steps match. */
+export function drawFilter(el: any, v: View, total: number, matching: number, canType: boolean, act: (a: PanelAction) => void) {
+  const { Box, Text, Button } = el
+  const Input = el.Input
+  const chips: Array<[FilterKind, string]> = [['all', 'All'], ['messages', 'Messages'], ['tools', 'Tools'], ['edits', 'Edits'], ['thinking', 'Thinking'], ['problems', 'Problems']]
+  const narrowed = v.filter !== 'all' || v.search.trim() !== ''
+  return (
+    <Box key="filter" flexDirection="column">
+      <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1} alignItems="center">
+        {chips.map(([k, label]) => (
+          <Button key={`flt:${k}`} label={`${v.filter === k ? '● ' : ''}${label}`} variant={v.filter === k ? 'primary' : undefined}
+            onPress={() => act({ type: 'filter', kind: k })} />
+        ))}
+        {narrowed ? <Text dimColor>{matching} of {total} steps</Text> : null}
+      </Box>
+      {canType && Input ? (
+        <Box flexDirection="row"><Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Input key="stream-search" rows={1} submitLabel="Find" placeholder="Search this run's steps (Enter to apply, empty to clear)"
+            value={draftOf(SEARCH_DRAFT)} onInput={(t: string) => setDraft(SEARCH_DRAFT, t)} onSubmit={(t: string) => act({ type: 'search', text: t })} />
+        </Box></Box>
+      ) : null}
+    </Box>
+  )
+}

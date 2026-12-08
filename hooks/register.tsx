@@ -7,8 +7,10 @@ import { agentLaunchedBy, touchesBridge } from './guard.ts'
 import { boundTo, covers, decisionIn } from './decision.ts'
 import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
-import { ANSWER_MS, CLAUDE_AGENT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
+import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
+import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, filterEvents, shown as blockShown } from './ui/panels.tsx'
+import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
 import { widthFor } from './ui/head.ts'
 import { colourOf } from './ui/palette.ts'
@@ -32,6 +34,13 @@ const claudeFeeds = atom({ plugin: 'modstage', key: 'claudeFeeds' } as const, {}
 const launchAgent = atom({ plugin: 'modstage', key: 'launchAgent' } as const, '')
 const launchModel = atom({ plugin: 'modstage', key: 'launchModel' } as const, '')
 const launchEffort = atom({ plugin: 'modstage', key: 'launchEffort' } as const, '')
+const launchAutonomy = atom({ plugin: 'modstage', key: 'launchAutonomy' } as const, 'ask' as 'ask' | 'auto')
+// what the panel shows: hidden and opened blocks, the stream filter and search, the restart question, the board's addressee
+const view = atom({ plugin: 'modstage', key: 'view' } as const, DEFAULT_VIEW as View)
+// the folder's board, read only while its section is open (null until the first read)
+const board = atom({ plugin: 'modstage', key: 'board' } as const, null as BoardView | null)
+// the run whose Close was pressed once and now asks to be confirmed ('' for none)
+const closing = atom({ plugin: 'modstage', key: 'closing' } as const, '')
 const pressed = atom({ plugin: 'modstage', key: 'pressed' } as const, {} as Record<string, 'busy' | 'done'>)
 const answered = atom({ plugin: 'modstage', key: 'answered' } as const, {} as Answered)
 // transcript view: rows the person expanded (run:seq), how many newest events are drawn, and whether the pane follows new output
@@ -233,6 +242,17 @@ let lastOffset = 0 // where the person last left the pane, to tell a scroll up f
 let lastGrowth = ''
 
 const isClaude = (id: string) => id.startsWith('claude:')
+/** Why a run may not work in this folder, or '' when it may: not an absolute path, the filesystem root, the home
+ *  folder itself, or ModStage's own plugin folder (the same folders the Antigravity side refuses). */
+export function refusedFolder(path: string, home: string, root: string): string {
+  const p = path.replace(/\/+$/, '') || '/'
+  if (!p.startsWith('/')) return `the folder must be an absolute path (got ${path})`
+  if (p === '/') return 'agents do not run in the filesystem root; pick a project folder'
+  if (home && p === home.replace(/\/+$/, '')) return 'agents do not run in your home folder itself; pick a project folder inside it'
+  if (root && (p === root.replace(/\/+$/, '') || p.startsWith(root.replace(/\/+$/, '') + '/'))) return "agents do not run inside ModStage's own plugin folder"
+  return ''
+}
+const shortPathOf = (p: string, home: string) => (home && p.startsWith(home) ? '~' + p.slice(home.length) : p)
 
 const ctx = (r: RunSummary) =>
   r.usage.context_window
@@ -338,6 +358,7 @@ function ensureTimer($: any): void {
       void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => {})   // the pane may be closed
     }
     if (beat % 4 === 0) void poll($)
+    if (beat % 12 === 0) void readBoard($)
     if (beat % 240 === 0) void refreshAgents($)
     if (!env.useClient || clientFault) {
       void read($, runs).then(list => {
@@ -416,6 +437,7 @@ async function poll($: any): Promise<void> {
 
 async function select($: any, id: string): Promise<void> {
   lastSeq = 0
+  await update($, closing, () => '')
   await update($, following, () => true)
   await update($, shown, () => FIRST_PAGE)
   wantEnd = true
@@ -429,7 +451,45 @@ async function select($: any, id: string): Promise<void> {
  *  PRESS_MS (an answered approval stays as a confirming line for ANSWER_MS). An action that fails never shows done and
  *  never empties a draft: the button returns at once, with the error as a toast. A button already pressed ignores a
  *  second press. */
-async function perform($: any, a: Action | NativeAction): Promise<void> {
+type AnyAction = Action | NativeAction | PanelAction
+
+/** The Restart bridge button: the first press asks (it ends every agent the bridge runs, in every session), the second
+ *  stops the recorded bridge and starts a fresh one. This session then registers again on its next call. */
+async function restartBridge($: any, confirmed: boolean): Promise<boolean | void> {
+  if (!confirmed) {
+    await update($, view, v => ({ ...v, confirmRestart: true }))
+    return
+  }
+  await update($, view, v => ({ ...v, confirmRestart: false }))
+  await setup($)
+  const ran = await $.process.run([`${env.root}/bridge/bridge.sh`, '--restart'])
+  if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || 'the bridge did not restart')
+  env.token = '' // a new bridge may have written a new token
+  await update($, bridgeError, () => '')
+  await refreshAgents($)
+  $.ui.toast('ModStage: the bridge restarted')
+}
+
+/** Read the folder's board for its section: the board and the messages waiting for this session (peeked, not cleared). */
+let boardReading = false
+
+async function readBoard($: any): Promise<void> {
+  if (boardReading || !blockShown((await read($, view)) as View, 'board')) return
+  boardReading = true
+  try {
+    const cwd = await $.session.cwd()
+    const b = await claudeBoard($, 'board_read', { cwd })
+    const mail = (await claudeBoard($, 'inbox', { cwd, peek: true })).messages as Array<Record<string, any>>
+    await update($, board, () => ({ workspace: b.workspace, agents: b.agents, claims: b.claims, log: b.log, mail }))
+  } catch (err) {
+    await update($, board, () => ({ error: String((err as Error).message ?? err) }))
+  } finally {
+    boardReading = false
+  }
+}
+
+
+async function perform($: any, a: AnyAction): Promise<void> {
   const slot = pressKey(a as any)
   if (!slot) { await performAction($, a); return }
   // synchronously, before any await: Enter pressed twice quickly (it never goes through a button) must run the action once
@@ -440,7 +500,7 @@ async function perform($: any, a: Action | NativeAction): Promise<void> {
 
 const inFlight = new Set<string>()
 
-async function performPressed($: any, a: Action | NativeAction, slot: string): Promise<void> {
+async function performPressed($: any, a: AnyAction, slot: string): Promise<void> {
   if (slot in (((await read($, pressed).catch(() => ({}))) as Record<string, string>))) return
   const t0 = Date.now()
   const asked = a.type === 'decide' ? ((await read($, inbox).catch(() => [])) as Pending[]).find(p => p.id === (a as any).approvalId) : undefined
@@ -464,7 +524,7 @@ async function performPressed($: any, a: Action | NativeAction, slot: string): P
 }
 
 /** Resolves false when the action failed (its error is shown as a toast), anything else when it went through. */
-async function performAction($: any, a: Action | NativeAction): Promise<boolean | void> {
+async function performAction($: any, a: AnyAction): Promise<boolean | void> {
   try {
     switch (a.type) {
       case 'select': return await select($, a.id)
@@ -476,8 +536,34 @@ async function performAction($: any, a: Action | NativeAction): Promise<boolean 
         if (isClaude(a.id)) return
         await call($, 'POST', `/runs/${a.id}/interrupt`); break
       case 'close':
+        await update($, closing, () => '')
         if (isClaude(a.id)) return await forgetClaude($, a.id.slice(7))
         await call($, 'POST', `/runs/${a.id}/close`); break
+      case 'confirmClose': await update($, closing, () => a.id); return
+      case 'pickAutonomy': await update($, launchAutonomy, () => a.autonomy); return
+      case 'refreshModels':
+        await call($, 'POST', '/agents/refresh')
+        await refreshAgents($)
+        $.ui.toast('ModStage: asked every agent CLI for its models and sign-in again')
+        return
+      case 'restartBridge': return await restartBridge($, a.confirmed)
+      case 'cancelRestart': await update($, view, v => ({ ...v, confirmRestart: false })); return
+      case 'toggleBlock':
+        await update($, view, v => (a.block === 'telemetry' || a.block === 'board')
+          ? { ...v, open: v.open.includes(a.block) ? v.open.filter(b => b !== a.block) : [...v.open, a.block] }
+          : { ...v, hide: v.hide.includes(a.block) ? v.hide.filter(b => b !== a.block) : [...v.hide, a.block] })
+        if (a.block === 'board') await readBoard($)
+        return
+      case 'filter': await update($, view, v => ({ ...v, filter: a.kind })); return
+      case 'search': await update($, view, v => ({ ...v, search: a.text.trim().slice(0, 200) })); return
+      case 'boardTo': await update($, view, v => ({ ...v, boardTo: a.to })); return
+      case 'boardPost': {
+        const cwd = await $.session.cwd()
+        await claudeBoard($, 'send', { to: a.to, body: a.text, kind: 'info', wake: false, cwd })
+        $.ui.toast(`Posted on the board to ${a.to === 'all' ? 'all your agents' : `run ${a.to}`}`)
+        await readBoard($)
+        return
+      }
       case 'decide':
         await call($, 'POST', `/runs/${a.runId}/decide`,
           { approval_id: a.approvalId, choice: a.choice, by: 'panel' }); break
@@ -520,15 +606,21 @@ async function performAction($: any, a: Action | NativeAction): Promise<boolean 
           $.ui.toast(`Started a Claude subagent${spawned.model ? ` on ${spawned.model}` : ''}`)
           return
         }
+        const folder = a.cwd ? (a.cwd === '~' || a.cwd.startsWith('~/') ? `${env.home}${a.cwd.slice(1)}` : a.cwd) : cwd
+        // a typed folder is checked fully; the session's own folder only when the run would act without asking
+        const refused = a.cwd || a.autonomy === 'auto' ? refusedFolder(folder, env.home, env.root) : ''
+        if (refused) throw new Error(refused)
         const started = await call($, 'POST', '/runs', {
-          engine: a.engine, prompt: a.prompt, autonomy: a.autonomy, cwd, ...(a.model ? { model: a.model } : {}),
+          engine: a.engine, prompt: a.prompt, autonomy: a.autonomy, cwd: folder, ...(a.model ? { model: a.model } : {}),
           ...(a.effort ? { effort: a.effort } : {}),
         })
         await update($, launchAgent, () => '')
         await update($, launchModel, () => '')
         await update($, launchEffort, () => '')
+        await update($, launchAutonomy, () => 'ask') // every new run starts safe again
+        setDraft(FOLDER_DRAFT, '') // and in the session's folder unless a folder is typed again
         await select($, started.id)
-        $.ui.toast(`Started ${a.engine}${a.model ? ` on ${a.model}` : ''} · run ${started.id}`)
+        $.ui.toast(`Started ${a.engine}${a.model ? ` on ${a.model}` : ''}${a.autonomy === 'auto' ? ' (auto)' : ''} · run ${started.id}`)
         return
       }
     }
@@ -586,7 +678,7 @@ function report(d: Record<string, any>, events: number, detail = false): string 
   const lines = (d.new_events as RunEvent[]).slice(-events).map(e => stepLine(e, detail))
   const waiting = (r.pending ?? []) as Pending[]
   return [
-    `run ${r.id} · ${r.engine}${r.model ? ' ' + oneLine(r.model, 80) : ''} · ${r.status} (${oneLine(r.activity, 120)}) · ${r.elapsed_s}s · ${r.autonomy === 'auto' ? 'autonomous' : r.engine === 'antigravity' ? 'read-only (cannot ask)' : 'asks first'}`,
+    `run ${r.id} · ${r.engine}${r.model ? ' ' + oneLine(r.model, 80) : ''} · ${r.status} (${oneLine(r.activity, 120)}) · ${r.elapsed_s}s · ${r.autonomy === 'auto' ? 'autonomous' : r.engine === 'antigravity' ? 'read-only (cannot ask)' : HEADLESS_ASK.has(r.engine) ? 'cannot ask (refuses what needs permission)' : 'asks first'}`,
     `context ${ctx(r)} · spent ${spend(r)}`,
     r.error ? `error: ${oneLine(r.error)}` : '',
     waiting.length ? `WAITING ON THE USER (${waiting.length} approval${waiting.length === 1 ? '' : 's'}):\n${describePending(waiting)}\n${DECIDE_RULE}` : '',
@@ -935,6 +1027,10 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'mcp__modstage__stage_start' }, async ($, e: any) => {
+    await setup($)
+    const where = String(e.cwd ?? (await $.session.cwd()) ?? '')
+    const refused = e.cwd || e.autonomy === 'auto' ? refusedFolder(where, env.home, env.root) : ''
+    if (refused) throw new Error(`${refused}. Pass cwd: an absolute project folder.`)
     const started = await call($, 'POST', '/runs', {
       engine: e.engine, prompt: e.prompt, model: e.model, effort: e.effort, label: e.label, images: e.images,
       autonomy: e.autonomy ?? 'ask', owns: e.owns, cwd: e.cwd ?? (await $.session.cwd()),
@@ -1160,7 +1256,8 @@ export const register: Register = on => {
     const plugged = (await read($, agents)) as StageAgent[]
     const colours: Record<string, string> = Object.fromEntries(plugged.map(a => [a.id, a.color ?? '#CDD6F4']))
     const canType = e.surface !== 'mobile'
-    const act = (a: Action | NativeAction) => void perform($, a)
+    const act = (a: AnyAction) => void perform($, a)
+    const v = (await read($, view)) as View
     const events = (claudeFeed ?? ((await read($, feed)) as RunEvent[])).map(ev => ({
       seq: ev.seq, kind: ev.kind, text: String(ev.text ?? '').slice(0, 4000), detail: ev.detail?.slice(0, 4000),
     }))
@@ -1173,6 +1270,7 @@ export const register: Register = on => {
       problem: await read($, bridgeError),
       home: env.home,
       canType,
+      hideTiles: !blockShown(v, 'tiles'),
     }
     const run = allRuns.find(r => r.id === sel)
     const cols = Number((e.props as any).bodyColumns)
@@ -1180,13 +1278,20 @@ export const register: Register = on => {
     const look = { desktop: !!px, px: px ?? 0 } // a card's inside is about as wide as the head: the pane less its border and padding
     const pressedNow = (await read($, pressed)) as Record<string, 'busy' | 'done'>
     const inboxEl = drawInbox(els, pending, colours, act, pressedNow, (await read($, answered)) as Answered, look)
-    const launcherEl = (
+    const launcherEl = blockShown(v, 'launcher') ? (
       <Box key="native-launch" flexDirection="column" rowGap={1}>
-        {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look)}
+        {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look,
+          { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home) })}
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
-    )
-    const bottom = run ? drawComposer(els, run, canType, act, pressedNow, look) : null
+    ) : null
+    const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
+    const telemetryEl = blockShown(v, 'telemetry') ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120) : null
+    // the board is the session folder's: only runs working there can be messaged on it (the bridge refuses the others)
+    const here = String((await $.session.cwd().catch(() => '')) ?? '').replace(/\/+$/, '')
+    const boardEl = blockShown(v, 'board') ? drawBoard(els, (await read($, board)) as BoardView | null,
+      bridgeRuns.filter(r => String(r.cwd ?? '').replace(/\/+$/, '') === here), v.boardTo, canType, act) : null
+    const bottom = run ? drawComposer(els, run, canType, act, pressedNow, look, (await read($, closing)) as string) : null
     // Desktop: the head is one vector picture sized to the pane, drawn right here (it animates by itself, so it needs no
     // frame clock). Terminal: a small Client animates the text head; the tabs and the transcript are ordinary pane
     // content, so the engine scrolls the whole pane with the wheel, arrows and Page keys.
@@ -1200,17 +1305,24 @@ export const register: Register = on => {
       head = drawHead(els, props, n, px)
     }
     const colour = run?.color ?? colours[run?.engine ?? ''] ?? '#CDD6F4'
+    const visible = filterEvents(events, v.filter, v.search)
+    const narrowed = v.filter !== 'all' || v.search !== ''
+    const filterEl = run ? drawFilter(els, v, events.length, visible.length, canType, act) : null
     const transcript = run ? drawTranscript(els, {
-      run: run as any, feed: events, partial: props.partial, open: new Set((await read($, openRows)) as string[]),
+      run: run as any, feed: visible, partial: narrowed ? '' : props.partial, open: new Set((await read($, openRows)) as string[]),
       shown: (await read($, shown)) as number, colour, spin: '✻',
     }, act) : null
     return (
       <Box flexDirection="column" rowGap={1}>
         {inboxEl}
         {head}
+        {toolsEl}
+        {telemetryEl}
+        {boardEl}
         {launcherEl}
         {clientFault ? <Text dimColor wrap="truncate-end">animated view off ({clientFault}); drawing from the plugin instead</Text> : null}
         {drawTabs(els, props, n, act)}
+        {filterEl}
         {transcript}
         {bottom}
         <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT)</Text>

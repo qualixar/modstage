@@ -1,6 +1,6 @@
 import { drawTranscript, FIRST_PAGE } from './transcript.tsx'
 import { ACCENT, ENGINE, STATUS, colourOf } from './palette.ts'
-import { autonomyLabel, elapsed, kTok, pct, shortPath, steerLabel, totals } from './format.ts'
+import { autonomyLabel, cacheHit, elapsed, kTok, pct, shortPath, steerLabel, totals } from './format.ts'
 import { headParts, widthFor } from './head.ts'
 import type { HeadPart } from './head.ts'
 import { engineDots, statusGlyph } from './runs.ts'
@@ -33,6 +33,8 @@ export type StageProps = {
   problem: string
   home: string
   canType: boolean
+  /** the person hid the stat tiles */
+  hideTiles?: boolean
 }
 export type Action =
   | { type: 'select'; id: string }
@@ -185,7 +187,7 @@ function drawCard(el: any, p: StageProps, run: RunView, tick: number) {
           <Text dimColor> {c == null ? '' : `${c}% · `}{kTok(run.usage.context_used)}/{kTok(run.usage.context_window)}</Text>
         </Text>
         <Text dimColor wrap="truncate-end">
-          in {kTok(run.usage.input)} ({kTok(run.usage.cached)} cached) · out {kTok(run.usage.output)}{run.usage.reasoning ? ` (${kTok(run.usage.reasoning)} thinking)` : ''}
+          in {kTok(run.usage.input)} ({kTok(run.usage.cached)} cached{cacheHit(run.usage) != null ? `, ${cacheHit(run.usage)}% hit` : ''}) · out {kTok(run.usage.output)}{run.usage.reasoning ? ` (${kTok(run.usage.reasoning)} thinking)` : ''}
           {run.usage.cost_usd != null ? `  ·  ≈$${run.usage.cost_usd.toFixed(2)} at API price` : ''}
         </Text>
       </Box>
@@ -234,7 +236,7 @@ export function drawHead(el: any, p: StageProps, tick: number, px?: number) {
     <Box key="head" flexDirection="column" rowGap={1}>
       {drawHeader(el, p, tick)}
       {p.problem ? <Text color="#F7768E">  bridge: {p.problem}</Text> : null}
-      {drawTiles(el, p)}
+      {p.hideTiles ? null : drawTiles(el, p)}
       {run ? drawCard(el, p, run, tick) : null}
     </Box>
   )

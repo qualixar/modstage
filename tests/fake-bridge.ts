@@ -5,7 +5,7 @@ import { mock } from 'claude-code/testing'
 // that session's runs and answers 404 for another session's run. Recorded calls carry the caller as `session`.
 
 export type Bridge = { runs: Record<string, any>; decided: any[]; session: string; toasts?: string[]; sent?: any[]; waits?: string[]
-  claude?: any[]; held?: any[]; mail?: any[]; down?: boolean; failDecide?: boolean; failSend?: boolean; inboxDown?: boolean; inboxGate?: Promise<unknown>; inboxCalls?: number; clock?: any; decideFault?: 'lost-reply' | 'error-after-apply' | 'refused'; started?: any[]; agents?: any[] }
+  claude?: any[]; held?: any[]; mail?: any[]; down?: boolean; failDecide?: boolean; failSend?: boolean; inboxDown?: boolean; inboxGate?: Promise<unknown>; inboxCalls?: number; clock?: any; decideFault?: 'lost-reply' | 'error-after-apply' | 'refused'; started?: any[]; agents?: any[]; calls?: string[] }
 
 export function fakeBridge(on: any, b: Bridge) {
   mock.env(on, { HOME: '/home/test' })
@@ -25,6 +25,7 @@ export function fakeBridge(on: any, b: Bridge) {
     }
     const url = new URL(e.url)
     const parts = url.pathname.split('/').filter(Boolean)
+    b.calls = [...(b.calls ?? []), `${e.init?.method ?? 'GET'} ${url.pathname}`]
     const reply = (status: number, body: any) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
     const key = String(e.init?.headers?.['X-ModStage-Session'] ?? '')
     const who = key.startsWith('key-') ? key.slice(4) : ''
