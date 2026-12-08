@@ -31,7 +31,7 @@
 
 https://github.com/user-attachments/assets/bd1d77ea-c87f-4ce5-b973-5b85bd1e54c9
 
-<p align="center"><sub>Real recordings, no mock-ups. <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-antigravity-demo.mp4">Google Antigravity 75s demo (MP4)</a> · <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-claude-demo.mp4">Claude Code Mod 39s demo (MP4)</a> · <a href="https://www.youtube.com/watch?v=l3DE44PYMWE">11-minute film: What are Claude Code mods?</a></sub></p>
+<p align="center"><sub>Real recordings, no mock-ups. <a href="https://youtu.be/nwxNdLaAuOk">EP04 Launch Film (YouTube)</a> · <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-antigravity-demo.mp4">Google Antigravity 75s demo (MP4)</a> · <a href="https://github.com/qualixar/modstage/blob/main/assets/demo/modstage-claude-demo.mp4">Claude Code Mod 39s demo (MP4)</a> · <a href="https://www.youtube.com/watch?v=l3DE44PYMWE">11-minute film: What are Claude Code mods?</a></sub></p>
 
 If you pay for more than one AI coding agent, each one lives in its own terminal. When your primary agent shells out to another CLI, you see a command go in and a final answer come back, with nothing in between: not the files it touched, not the command waiting for approval, not the moment it stalled. ModStage brings those CLIs into your workspace as visible, steerable subagents with file-lease coordination and live telemetry.
 
@@ -66,7 +66,7 @@ All three surfaces connect to the same zero-dependency Python 3.10+ bridge (`127
 | Its risky actions wait for you | in each CLI's own prompt | the CLI's own setting decides | one inbox, timed out to deny |
 | Two agents in one folder | they overwrite each other | they overwrite each other | file leases, checked at the write |
 | Your primary agent knows what the others did | no | only the final answer | it reads their runs and the board |
-| Agents belong to one session | n/a | no | yes, enforced with a per-session secret and tested with 47 attacks before each release |
+| Agents belong to one session | n/a | no | yes, enforced with a per-session secret and tested with 56 checks (47 isolation attacks + 9 hardening checks) before each release |
 
 ## Demos: Google Antigravity &amp; Claude Code
 
@@ -207,7 +207,7 @@ Claude Code keeps its own subagents inside the session that started them. ModSta
 - Another session's runs do not exist for you: asking about one answers "no run in this session", the same as a run that never existed.
 - `/clear` keeps the secret, so the agents you started stay with you instead of running on with no parent.
 
-`python3 scripts/isolation-gate.py` starts a throwaway bridge with a fake agent and tries each of these attacks (47 checks) before every release.
+`python3 scripts/isolation-gate.py` starts a throwaway bridge with a fake agent and tries each of these attacks (`56/56` checks: 47 isolation attacks + 9 hardening checks) before every release.
 
 ## Many agents, one folder
 
@@ -282,7 +282,7 @@ claude plugin validate .
 claude plugin test .                               # the mod: panel, tools, guards
 PYTHONPATH=bridge python3 -m unittest discover -s bridge/tests  # the bridge, incl. the per-agent conformance harness
 python3 bridge/tests/parity_matrix.py --check      # regenerate docs/PARITY-MATRIX.md from real test runs
-python3 scripts/isolation-gate.py                  # the release gate: 47 cross-session, mcp_app, and web_ui attacks must all fail
+python3 scripts/isolation-gate.py                  # the release gate: 56 cross-session, mcp_app, and web_ui checks must all pass
 python3 scripts/smoke_real_cli.py codex --approval # one real CLI, tiny prompts (costs tokens)
 ```
 
