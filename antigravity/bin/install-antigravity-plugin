@@ -26,6 +26,10 @@ chmod +x "$dest/bin/modstage-mcp-app"
 if [ -d "$repo_root/antigravity/assets" ]; then
   cp -R "$repo_root/antigravity/assets/." "$dest/assets/"
 fi
+if [ -d "$repo_root/antigravity/rules" ]; then
+  mkdir -p "$dest/rules"
+  cp -R "$repo_root/antigravity/rules/." "$dest/rules/"
+fi
 rm -rf "$dest/bridge/modstage"
 cp -R "$repo_root/bridge/modstage" "$dest/bridge/modstage"
 if [ -f "$repo_root/bridge/modstage-cli" ]; then

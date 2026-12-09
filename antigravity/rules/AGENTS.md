@@ -1,0 +1,12 @@
+# ModStage-Only External Agent Execution (Additive Plugin Rule)
+
+This additive rule applies while the **ModStage** plugin is enabled (it supplements your own `GEMINI.md` and workspace `AGENTS.md` without modifying or replacing them).
+
+Whenever ModStage (`modstage_modstage`) is available, **NEVER** launch external coding or research agent CLIs (`claude`, `codex`, `grok`, `muse`, `qoder`, `hermes`, `opencode`, `antigravity`, `kimi`, `qwen`) silently in the background via shell commands.
+
+1. **Always Use `modstage_modstage` MCP (`stage_start`):**
+   - Start every external agent run with `stage_start` (specifying `engine`, `cwd`, `prompt`, and optional `model`, `effort`, `label`, `owns`).
+   - Call `open_modstage` when helpful so the user can watch live telemetry, approvals, and board file leases in the ModStage side pane.
+   - Use `stage_wait`, `stage_status`, `stage_send`, and `stage_interrupt` to monitor and steer active runs instead of polling shell logs.
+2. **Fallback Only on MCP Failure:**
+   - Fall back to direct shell CLI execution ONLY if `modstage_modstage` MCP is unavailable or returns an error — and explicitly tell the user why ModStage could not be used.

@@ -6,6 +6,7 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 
 ### Added
 
+- **Additive Antigravity plugin rule (`antigravity/rules/AGENTS.md`):** Instructs Antigravity to route external CLI agents (`claude`, `codex`, `grok`, `muse`, `qoder`, `hermes`, `opencode`, `kimi`, `qwen`) through `modstage_modstage` (`stage_start`) instead of hidden background shell runs; copied into `$dest/rules/` by `antigravity/bin/install-antigravity-plugin` without touching users' existing `GEMINI.md` or workspace `AGENTS.md`.
 - **Claude Code panel catches up with the Antigravity panel.** A tool row with **↻ Models** (asks every agent CLI for its models and sign-in again), **⟲ Restart bridge** (asks first: it ends every agent the bridge runs), **Hide launcher** and **Hide stats**. A **Telemetry** section counts this session's runs, Claude subagents included: tokens, cache hit %, peak context, spend, and one row per agent and model. A **Board** section shows the folder's agents, claims, recent activity and messages for this session, and posts to one agent or all of them. The run's stream gets filter chips (Messages, Tools, Edits, Thinking, Problems) and a search box.
 - **Launcher:** each agent shows whether its CLI is signed in and the command that signs it in; **Ask / Auto** and the working folder can be picked before Start (a new run starts in Ask again).
 - **Run card:** cache hit % beside the cached tokens.
