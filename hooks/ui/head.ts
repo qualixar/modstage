@@ -9,6 +9,7 @@ import { BAD, OK, STATUS, WARN, colourOf } from './palette.ts'
 import { autonomyLabel, cacheHit, elapsed, kTok, pct, shortPath, steerLabel, totals } from './format.ts'
 import { bar, fitText, logoMark, pill, robot, robotState, svgDoc, text, textWidth, xml } from './vector.ts'
 import { engineDots } from './runs.ts'
+import { LIVE_WITHIN_S } from './calm.ts'
 
 const PAD = 16 // inner margin of a card
 const GAP = 10 // between blocks
@@ -23,7 +24,7 @@ type Part = { svg: string; h: number }
 
 /** The header card: wordmark and live state, then one aligned cell per agent that has runs. */
 function header(p: StageProps, W: number): Part {
-  const live = p.age >= 0 && p.age <= 3
+  const live = p.age >= 0 && p.age <= LIVE_WITHIN_S
   const label = live ? `live · ${p.runs.length} run${p.runs.length === 1 ? '' : 's'}` : p.age < 0 ? 'connecting' : `stalled ${Math.floor(p.age / 10) * 10}s+`
   const status = pill(0, 0, label, live ? OK : p.age < 0 ? WARN : BAD, { dot: true, pulse: live, h: 24 })
   const s: string[] = []

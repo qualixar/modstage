@@ -242,6 +242,7 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
             onPress={() => act({ type: 'filter', kind: k })} />
         ))}
         <Button key="follow-latest" label="↓ Latest" onPress={() => act({ type: 'follow' })} />
+        <Button key="close-stream" label="✕ Hide stream" onPress={() => act({ type: 'toggleBlock', block: 'stream' })} />
         {narrowed ? <Text dimColor>{matching} of {total} steps</Text> : null}
       </Box>
       {canType && Input ? (

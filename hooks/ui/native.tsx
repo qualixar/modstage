@@ -206,7 +206,7 @@ function picker(el: any, ready: StageAgent[], missing: StageAgent[], picked: str
  *  its task box right below; clicking it again (or Cancel) closes it. Runs start in safe (ask) mode. */
 /** What the launcher starts a run with besides the agent, model and effort. `folder` is the session's own folder (the
  *  default); a path typed into the folder box replaces it. */
-export type LaunchOpts = { autonomy?: 'ask' | 'auto'; folder?: string }
+export type LaunchOpts = { autonomy?: 'ask' | 'auto'; folder?: string; onClose?: () => void }
 
 /** Where the folder box keeps what was typed (one box, shared by every agent: the folder is the task's, not the agent's). */
 export const FOLDER_DRAFT = 'launch-cwd'
@@ -241,6 +241,11 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           </Text>
         ),
       })}
+      {opts.onClose ? (
+        <Box key="launch-close-row" flexDirection="row" justifyContent="flex-end">
+          <Button key="close-launcher" label="✕ Close" onPress={() => opts.onClose?.()} />
+        </Box>
+      ) : null}
       {look.desktop && el.Svg ? picker(el, ready, missing, picked, act) : (
         row(el, 'agents', 'agent', [
         ...ready.map(a => (

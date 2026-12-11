@@ -2,6 +2,7 @@ import { drawTranscript, FIRST_PAGE } from './transcript.tsx'
 import { ACCENT, ENGINE, STATUS, colourOf } from './palette.ts'
 import { autonomyLabel, cacheHit, elapsed, kTok, pct, shortPath, steerLabel, totals } from './format.ts'
 import { headParts, widthFor } from './head.ts'
+import { LIVE_WITHIN_S } from './calm.ts'
 import type { HeadPart } from './head.ts'
 import { engineDots, statusGlyph } from './runs.ts'
 
@@ -104,7 +105,7 @@ function drawHeader(el: any, p: StageProps, tick: number) {
   const anyRunning = p.runs.some(r => r.status === 'running' || r.status === 'starting')
   const spin = SPIN[tick % SPIN.length]
   const pulse = tick % 12 < 6
-  const live = p.age >= 0 && p.age <= 3
+  const live = p.age >= 0 && p.age <= LIVE_WITHIN_S
   return (
     <Box key="hdr" borderStyle="round" borderColor={ACCENT} paddingX={1} flexDirection="row" justifyContent="space-between">
       <Text>

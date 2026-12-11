@@ -18,5 +18,20 @@ export const runsSig = (list: Array<{ elapsed_s?: number }>): string =>
  *  and an animated terminal head runs its own client; neither needs the pane redrawn four times a second. */
 export const clockWanted = (animated: boolean, drawsVector: boolean): boolean => !animated && !drawsVector
 
-/** How often the "last heard from the bridge" time is written: it only feeds a 10 s resolution "stalled" label. */
+/** How often the "last heard from the bridge" time is written: it only feeds the live / stalled label. */
 export const SEEN_EVERY_MS = 5000
+/** The header says "live" while the bridge was heard from this recently. Must stay above SEEN_EVERY_MS plus a poll, or a
+ *  healthy bridge would read as stalled between two writes. */
+export const LIVE_WITHIN_S = 12
+
+/** What a scroll the person made means for following, and whether anything has to be written for it. A host sends these
+ *  many times a second while a trackpad moves; a write per event redraws the pane per event, and a redraw puts the scroll
+ *  position back where the draw began, so the pane can then never be scrolled. Only a change of state is written. */
+export function scrollDecision(now: { following: boolean; lastOffset: number },
+                               e: { offset?: number; bodyRows?: number; contentRows?: number }): { following: boolean; lastOffset: number; write: boolean } {
+  const has = typeof e.offset === 'number'
+  const up = has && (e.offset as number) < now.lastOffset
+  const lastOffset = has ? (e.offset as number) : now.lastOffset
+  const atEnd = !up && ((e.contentRows ?? 0) <= (e.bodyRows ?? 0) || (e.offset ?? 0) + (e.bodyRows ?? 0) >= (e.contentRows ?? 0))
+  return { following: atEnd, lastOffset, write: atEnd !== now.following }
+}

@@ -9,7 +9,7 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { clockWanted, releasesPane, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
+import { clockWanted, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
@@ -353,6 +353,12 @@ function watchClaudeAgents(on: Parameters<Register>[0]): void {
 
 // whether the pane that was drawn last needs the redraw clock (see calm.ts); true until a render says otherwise
 let paneClock = true
+// the `following` atom, mirrored so that a press or a scroll that changes nothing writes nothing (which would redraw the pane)
+let followMirror = true
+async function setFollowing($: any, on: boolean): Promise<void> {
+  followMirror = on
+  await update($, following, () => on)
+}
 let lastRunsSig = ''
 let lastInboxSig = ''
 let lastPartial = ''
@@ -459,7 +465,7 @@ async function poll($: any): Promise<void> {
 async function select($: any, id: string): Promise<void> {
   lastSeq = 0
   await update($, closing, () => '')
-  await update($, following, () => true)
+  await setFollowing($, true)
   await update($, shown, () => FIRST_PAGE)
   wantEnd = true
   await update($, feed, () => [])
@@ -494,6 +500,14 @@ async function restartBridge($: any, confirmed: boolean): Promise<boolean | void
 
 /** Read the folder's board for its section: the board and the messages waiting for this session (peeked, not cleared). */
 let boardReading = false
+let lastBoardSig = ''
+/** The board atom, written only when the board changed: it is read every 3 s and mostly says the same thing. */
+async function setBoard($: any, next: BoardView): Promise<void> {
+  const sig = JSON.stringify(next)
+  if (sig === lastBoardSig) return
+  lastBoardSig = sig
+  await update($, board, () => next)
+}
 let boardAgain = false   // asked for while a read was in flight (the Board opened during a peek): read once more when it ends
 
 async function readBoard($: any): Promise<void> {
@@ -508,13 +522,13 @@ async function readBoard($: any): Promise<void> {
     if (full) {
       const b = await claudeBoard($, 'board_read', { cwd })
       const mail = (await claudeBoard($, 'inbox', { cwd, peek: true })).messages as Array<Record<string, any>>
-      await update($, board, () => ({ workspace: b.workspace, agents: b.agents, claims: b.claims, log: b.log, mail }))
+      await setBoard($, { workspace: b.workspace, agents: b.agents, claims: b.claims, log: b.log, mail })
     } else {
       const b = await claudeBoard($, 'board_peek', { cwd })
-      await update($, board, () => ({ workspace: b.workspace, agents: b.agents }))
+      await setBoard($, { workspace: b.workspace, agents: b.agents })
     }
   } catch (err) {
-    await update($, board, () => ({ error: String((err as Error).message ?? err) }))
+    await setBoard($, { error: String((err as Error).message ?? err) })
   } finally {
     boardReading = false
     if (boardAgain) { boardAgain = false; void readBoard($) }
@@ -562,7 +576,7 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
     // a press near the top of the pane (a toggle, filter, launcher, board) must not be followed by a jump to the transcript's end
     if (releasesPane(a.type)) {
       wantEnd = false
-      await update($, following, () => false)
+      await setFollowing($, false)
     }
     switch (a.type) {
       case 'select': return await select($, a.id)
@@ -592,7 +606,7 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         return
       }
       case 'follow': {   // ↓ Latest: back to following the transcript's end
-        await update($, following, () => true)
+        await setFollowing($, true)
         wantEnd = true
         return
       }
@@ -611,7 +625,7 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
           { approval_id: a.approvalId, choice: a.choice, by: 'panel' }); break
       case 'pickAgent':
         wantEnd = false // the person is at the launcher, not at the end of the transcript: never pull the pane away
-        await update($, following, () => false)
+        await setFollowing($, false)
         await update($, launchModel, () => '')
         await update($, launchEffort, () => '')
         await update($, launchAgent, () => a.engine); return
@@ -1271,15 +1285,14 @@ export const register: Register = on => {
     return stackBand(rest as any, 'modstage', mine as any) as any
   })
 
-  // The person scrolled the pane: follow new output only while the window sits at its end.
+  // The person scrolled the pane: follow new output only while the window sits at its end. Fires many times a second
+  // while a trackpad moves, so it writes only when the answer changes (see scrollDecision in calm.ts).
   on('ui.scroll', { requestId: PANE } as any, async ($, e: any, next) => {
     if (e.origin?.kind === 'person') {
-      // any scroll up, or any rest short of the very end, ends following at once and cancels a pending snap to the end
-      const up = typeof e.offset === 'number' && e.offset < lastOffset
-      lastOffset = typeof e.offset === 'number' ? e.offset : lastOffset
-      const at = !up && followsLatest(e.offset, e.bodyRows, e.contentRows)
-      if (!at) wantEnd = false
-      await update($, following, () => at)
+      const d = scrollDecision({ following: followMirror, lastOffset }, e)
+      lastOffset = d.lastOffset
+      if (!d.following) wantEnd = false   // any scroll up, or a rest short of the very end, cancels a pending snap to the end
+      if (d.write) await setFollowing($, d.following)
     }
     return next(e)
   })
@@ -1323,7 +1336,8 @@ export const register: Register = on => {
     const launcherEl = blockShown(v, 'launcher') ? (
       <Box key="native-launch" flexDirection="column" rowGap={1}>
         {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look,
-          { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home) })}
+          { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home),
+            onClose: () => act({ type: 'toggleBlock', block: 'launcher' }) })}
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null

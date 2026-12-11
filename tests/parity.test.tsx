@@ -5,7 +5,8 @@ import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.t
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { DEFAULT_VIEW, drawTelemetry, filterEvents, shown, toggleBlock } from '../hooks/ui/panels.tsx'
-import { clockWanted, releasesPane, runsSig } from '../hooks/ui/calm.ts'
+import { clockWanted, LIVE_WITHIN_S, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
+import { followsLatest } from '../hooks/ui/transcript.tsx'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
 import { headParts } from '../hooks/ui/head.ts'
@@ -447,3 +448,52 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+test('a trackpad sends a scroll event every few milliseconds: only a change of state is written, so the pane is not redrawn per event', () => {
+  let st = { following: true, lastOffset: 0 }
+  const writes: boolean[] = []
+  const send = (offset: number, bodyRows = 40, contentRows = 400) => {
+    const d = scrollDecision(st, { offset, bodyRows, contentRows })
+    st = { following: d.following, lastOffset: d.lastOffset }
+    writes.push(d.write)
+    return d
+  }
+  expect(send(360).following).toBe(true)                      // at the end, still following: nothing to write
+  expect(send(300).write).toBe(true)                          // first move up: following ends, one write
+  for (const o of [250, 200, 150, 100, 60, 90, 130, 170]) expect(send(o).write).toBe(false)   // dozens of events, no writes
+  expect(send(360).write).toBe(true)                          // back at the very end: following again, one write
+  expect(writes.filter(Boolean)).toHaveLength(2)
+  // the same rule as the transcript's own end test
+  for (const [o, b, c] of [[0, 40, 30], [360, 40, 400], [100, 40, 400], [359, 40, 400]] as const) {
+    expect(scrollDecision({ following: true, lastOffset: 0 }, { offset: o, bodyRows: b, contentRows: c }).following).toBe(followsLatest(o, b, c))
+  }
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the launcher and the stream close from inside their own card (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001', { events_log: [{ seq: 1, kind: 'message', text: 'All done here' }] }) }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    await seed($, on)
+    const ui: any = await pane($, surface, 120)
+    expect(await ui.find({ key: 'launcher' })).toBeTruthy()
+    await ui.press({ key: 'close-launcher' })
+    expect(await ui.find({ key: 'launcher' })).toBeUndefined()
+    await ui.press({ key: 'blk:launcher' })   // and it opens again from the tool row
+    expect(await ui.find({ key: 'launcher' })).toBeTruthy()
+    expect(await ui.find({ text: /All done here/ })).toBeTruthy()
+    await ui.press({ key: 'close-stream' })
+    expect(await ui.find({ text: /All done here/ })).toBeUndefined()
+    await ui.press({ key: 'blk:stream' })
+    expect(await ui.find({ text: /All done here/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('the header stays "live" between two writes of the last-heard-from time', () => {
+  expect(LIVE_WITHIN_S * 1000).toBeGreaterThan(SEEN_EVERY_MS + 2000)   // one write, one poll and a draw later it must still read live
+  const props = (age: number) => ({ runs: [run('a')] as any, selected: 'a', feed: [], partial: '', age, problem: '', home: '/home/test', canType: true })
+  const all = (age: number) => headParts(props(age) as any, 600).flat().map((p: any) => p.source ?? p.svg ?? '').join('')
+  expect(all(6)).toContain('live · 1 run')
+  expect(all(6)).not.toContain('stalled')
+  expect(all(LIVE_WITHIN_S + 10)).toContain('stalled')
+})
