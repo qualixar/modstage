@@ -283,7 +283,7 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           {canType && Input ? (
             <Box key={`taskbox:${agent.id}`} flexDirection="column">
               <Box flexDirection="row"><Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Input key={`launch-task:${agent.id}`} rows={look.desktop ? 1 : TASK_ROWS} submitLabel="Start" autoFocus
+                <Input key={`launch-task:${agent.id}`} rows={look.desktop ? 1 : TASK_ROWS} submitLabel="Start" {...(look.desktop ? {} : { autoFocus: true })}
                   placeholder={look.desktop ? `Describe the task for ${agent.name}…` : `What should ${agent.name} do? Describe it, or paste what it needs to know.`}
                   {...asValue(draftOf(`launch:${agent.id}`))} onInput={(v: string) => setDraft(`launch:${agent.id}`, v)}
                   onSubmit={(v: string) => submit(agent, v)} />

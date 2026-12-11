@@ -49,6 +49,9 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
     await ui.press({ key: 'pick:codex' })
     expect(await ui.find({ key: 'launch-task:codex' })).toBeDefined()
+    // picking an agent must not take the keyboard: a focused field pins the desktop pane's scroll to it (recording: picking
+    // Hermes, Claude or MiniMax and the pane flickered and would not scroll down)
+    expect(Boolean((await ui.find({ key: 'launch-task:codex' })).props.autoFocus)).toBe(surface === 'terminal')   // the terminal has no pane to scroll
     await ui.press({ key: 'model:gpt-6-luna' })
 
     await ui.input({ key: 'launch-task:codex', text: 'write tests' })

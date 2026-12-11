@@ -225,3 +225,9 @@ test('an agent colour that is not a plain hex value never reaches any picture (i
     bar(0, 0, 50, 8, 0.5, evil), sectionHead(300, { title: 'T', colour: evil, icon: 'robot' }).source]
   for (const m of all) { expect(m).not.toContain('<image'); expect(m).not.toContain('x/y.png') }
 })
+
+test('a picked agent keeps the same still robot (no new animation starts on pick: the pane flickered and stuck after a pick)', () => {
+  const c = '#10A37F'
+  const anim = (s: string) => (s.match(/class="[^"]*(pulse|look|blink|flick)[^"]*"/g) ?? []).sort().join('|')
+  expect(anim(agentFace(c, true, true).source)).toBe(anim(agentFace(c, false, true).source))
+})

@@ -178,7 +178,8 @@ export function sectionHead(width: number, oIn: { title: string; sub?: string; c
 export function agentFace(colour: string, picked: boolean, installed: boolean): { source: string; size: number } {
   const size = 64
   const c = installed ? hexOr(colour) : '#8A8FA3'
-  const state: RobotState = !installed ? 'ended' : picked ? 'working' : 'idle'
+  // picked or not, the same still-ish robot: a pick that started new animations made the desktop pane flicker and stop scrolling
+  const state: RobotState = !installed ? 'ended' : 'idle'
   const body = `<rect class="pn" x="1" y="1" width="62" height="62" rx="18"/>` +
     (picked ? `<rect x="1" y="1" width="62" height="62" rx="18" fill="${c}" fill-opacity=".14"/>` : '') +
     `<rect x="1.5" y="1.5" width="61" height="61" rx="17.5" fill="none" stroke="${c}" stroke-opacity="${picked ? 1 : 0.32}" stroke-width="${picked ? 2.5 : 1.5}"/>` +
