@@ -43,7 +43,11 @@ class Gate:
             "id": "fake", "name": "Fake", "protocol": "acp",
             "command": [sys.executable, str(HERE / "fake_acp_agent.py")]}]}))
         self.port = free_port()
-        env = {**os.environ, "MODSTAGE_HOME": str(self.home), "MODSTAGE_PORT": str(self.port), "MODSTAGE_SLM_MESH": "0"}
+        # no real Antigravity data: the throwaway bridge must not read ~/.gemini
+        agy_data = self.home / "agy-data"
+        agy_data.mkdir()
+        env = {**os.environ, "MODSTAGE_HOME": str(self.home), "MODSTAGE_PORT": str(self.port), "MODSTAGE_SLM_MESH": "0",
+               "ANTIGRAVITY_DATA_DIR": str(agy_data)}
         self.proc = subprocess.Popen([sys.executable, "-m", "modstage.server"], cwd=BRIDGE_DIR, env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(60):
@@ -99,12 +103,43 @@ class Gate:
     def run(self) -> int:
         try:
             self.attacks()
+            self.together()
         finally:
             self.proc.terminate()
             subprocess.run(["pkill", "-f", str(HERE / "fake_acp_agent.py")], capture_output=True)
         bad = [n for ok, n in self.results if not ok]
         print(f"\n{len(self.results) - len(bad)}/{len(self.results)} checks passed")
         return 1 if bad else 0
+
+    def together(self) -> None:
+        """A Claude Code session and an Antigravity window use one bridge, in one folder, at the same time."""
+        ws = str(self.home / "shared")
+        Path(ws).mkdir()
+        C = self.session("claude-together")
+        code, body = self.req("POST", "/sessions", {"session": "agy-together", "window_key": "win-together"}, self.tok())
+        Ag = {**self.tok(), "X-ModStage-Session": body["key"]}
+        c = self.req("POST", "/runs", {"engine": "fake", "prompt": "claude side", "cwd": ws}, C)[1]["id"]
+        a = self.req("POST", "/runs", {"engine": "fake", "prompt": "agy side", "cwd": ws, "host_session_id": "conv-together"}, Ag)[1]["id"]
+        ids = lambda who, path="/runs": [r["id"] for r in self.get(path, who)[1].get("runs", [])]  # noqa: E731
+        self.check("together: each surface lists only its own run in the shared folder", ids(C) == [c] and ids(Ag) == [a], (ids(C), ids(Ag)))
+        tc = self.get(f"/telemetry?workspace={ws}", C)[1]
+        ta = self.get(f"/telemetry?workspace={ws}", Ag)[1]
+        self.check("together: Claude telemetry never counts the Antigravity run", [r["id"] for r in tc["runs"]] == [c], tc["runs"])
+        self.check("together: Antigravity telemetry never counts the Claude run", c not in [r["id"] for r in ta["runs"]])
+        bc = self.req("POST", "/claude/board_read", {"cwd": ws}, C)[1]
+        ba = self.req("POST", "/claude/board_read", {"cwd": ws}, Ag)[1]
+        seen = lambda b: {x["run_id"] for x in b.get("agents", [])}  # noqa: E731
+        self.check("together: both boards list both agents (the folder is shared)", {c, a} <= seen(bc) and {c, a} <= seen(ba), (seen(bc), seen(ba)))
+        other = next((x for x in ba.get("agents", []) if x["run_id"] == c), {})
+        self.check("together: the board shows the other surface's agent without its words", not other.get("doing") and not other.get("label"), other)
+        self.check("together: Antigravity cannot close the Claude run", self.req("POST", f"/runs/{c}/close", {}, Ag)[0] == 404)
+        self.check("together: Claude cannot close the Antigravity run", self.req("POST", f"/runs/{a}/close", {}, C)[0] == 404)
+        self.req("POST", f"/runs/{c}/close", {}, C)
+        left = [(r["id"], r["status"]) for r in self.get("/runs", Ag)[1]["runs"]]
+        self.check("together: closing the Claude run leaves the Antigravity run alone",
+                   [i for i, _ in left] == [a] and left[0][1] not in ("done", "error", "interrupted"), left)
+        self.check("together: the Claude session joining again does not move the Antigravity scope", (self.session("claude-together") and ids(Ag)) == [a])
+        self.check("together: Claude cannot dismiss the Antigravity run from history", self.req("POST", f"/history/{a}/dismiss", {}, C)[0] in (403, 404))
 
     def attacks(self) -> None:
         A, B = self.session("sess-A"), self.session("sess-B")
