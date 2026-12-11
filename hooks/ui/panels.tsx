@@ -256,11 +256,11 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
   )
 }
 
-/** The Debug section: draw, scroll and poll counters, to see what the pane is doing while it is scrolled. */
-export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; scrollEvents: number; byOrigin: Record<string, number>; lastScrolls: string[]; programmatic: number; boardReads: number; polls: number },
-                          state: { following: boolean; wantEnd: boolean }, act: (a: PanelAction) => void) {
+/** The Debug section: draw and poll counters, to see what the pane is doing while it is scrolled. Draw it, scroll, and
+ *  watch "draws": it must not climb with the scrolling. */
+export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; programmatic: number; boardReads: number; polls: number },
+                          state: { wantEnd: boolean }, act: (a: PanelAction) => void) {
   const { Box, Text, Button } = el
-  const origins = Object.entries(t.byOrigin).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none yet'
   return (
     <Box key="debug" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
       <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
@@ -268,9 +268,8 @@ export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[];
         <Button key="close-debug" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'debug' })} />
       </Box>
       <Text wrap="wrap">draws {t.renders} · last gaps ms {t.renderGapsMs.join(' ') || '–'}</Text>
-      <Text wrap="wrap">scroll events {t.scrollEvents} ({origins}) · scrolls the plugin asked for {t.programmatic}</Text>
-      <Text wrap="wrap">following {String(state.following)} · pending jump to end {String(state.wantEnd)} · polls {t.polls} · board reads {t.boardReads}</Text>
-      {t.lastScrolls.map((l, i) => <Text key={`ds:${i}`} dimColor wrap="truncate-end">  {l}</Text>)}
+      <Text wrap="wrap">jumps to the end asked for {t.programmatic} · one pending {String(state.wantEnd)} · polls {t.polls} · board reads {t.boardReads}</Text>
+      <Text dimColor wrap="wrap">The pane does not listen to your scrolling. While you scroll, "draws" should stay put.</Text>
     </Box>
   )
 }

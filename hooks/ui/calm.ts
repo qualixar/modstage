@@ -3,11 +3,12 @@
 // (a toolbar, Telemetry and Board sit above the transcript, which is what grows). So: follow the transcript only when the
 // person's last move was about the transcript, and redraw only when something the pane shows has changed.
 
-/** Actions that leave the pane following the transcript's end: they are about the transcript itself or start a run. Every
- *  other press (a block toggle, a filter, the launcher, the board, Models, Restart) is the person working near the top
- *  of the pane, so the pane stops following until they press ↓ Latest, scroll to the end or pick a run. */
-const KEEPS_FOLLOWING = new Set(['select', 'send', 'jump', 'interrupt', 'decide', 'launch', 'toggle', 'confirmClose', 'close', 'follow'])
-export const releasesPane = (actionType: string): boolean => !KEEPS_FOLLOWING.has(actionType)
+/** Actions after which the pane jumps to the transcript's end, once. There is no standing "follow" mode: following needs to
+ *  hear every scroll the person makes, and a recording with the Debug section showed the pane being redrawn on nearly every
+ *  scroll event while the plugin listened (draws 640 to 1055 against scroll events 756 to 1282, 16 to 20 ms apart) and the
+ *  scroll offset jumping back mid-gesture. So the plugin no longer listens to scrolls, and only jumps when the person's own
+ *  move is about the transcript: starting or picking a run, sending a message, or pressing ↓ Latest. */
+export const jumpsToEnd = (actionType: string): boolean => ['select', 'send', 'launch', 'follow'].includes(actionType)
 
 /** A run list's identity for redraw purposes: elapsed time moves in 15 s steps (the head shows it in coarser steps still),
  *  everything else exactly. A poll that brings the same signature changes nothing on screen, so it is not written. */
@@ -24,17 +25,6 @@ export const SEEN_EVERY_MS = 5000
  *  healthy bridge would read as stalled between two writes. */
 export const LIVE_WITHIN_S = 12
 
-/** What a scroll the person made means for following, and whether anything has to be written for it. A host sends these
- *  many times a second while a trackpad moves; a write per event redraws the pane per event, and a redraw puts the scroll
- *  position back where the draw began, so the pane can then never be scrolled. Only a change of state is written. */
-export function scrollDecision(now: { following: boolean; lastOffset: number },
-                               e: { offset?: number; bodyRows?: number; contentRows?: number }): { following: boolean; lastOffset: number; write: boolean } {
-  const has = typeof e.offset === 'number'
-  const up = has && (e.offset as number) < now.lastOffset
-  const lastOffset = has ? (e.offset as number) : now.lastOffset
-  const atEnd = !up && ((e.contentRows ?? 0) <= (e.bodyRows ?? 0) || (e.offset ?? 0) + (e.bodyRows ?? 0) >= (e.contentRows ?? 0))
-  return { following: atEnd, lastOffset, write: atEnd !== now.following }
-}
 
 /** A board's identity for redraw purposes: what the Board section shows. Not the agents' heartbeat times: reading the board
  *  moves this session's own heartbeat, so every read would otherwise look like a change and redraw the pane. */
@@ -47,24 +37,17 @@ export function boardSig(b: { workspace?: string; agents?: Array<Record<string, 
   })
 }
 
-/** What the Debug section shows: how often the pane was drawn and scrolled, and by whom. Counters only: reading them
+/** What the Debug section shows: how often the pane was drawn, and how often it was asked to scroll. Counters only: reading them
  *  never writes state, so showing them cannot disturb the thing they measure. */
 export type Trace = {
   renders: number; renderGapsMs: number[]; lastRenderAt: number
-  scrollEvents: number; byOrigin: Record<string, number>; lastScrolls: string[]
   programmatic: number; boardReads: number; polls: number
 }
-export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, scrollEvents: 0, byOrigin: {}, lastScrolls: [], programmatic: 0, boardReads: 0, polls: 0 })
+export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, programmatic: 0, boardReads: 0, polls: 0 })
 export function noteRender(t: Trace, nowMs: number): void {
   if (t.lastRenderAt) t.renderGapsMs = [...t.renderGapsMs, nowMs - t.lastRenderAt].slice(-8)
   t.lastRenderAt = nowMs
   t.renders += 1
-}
-export function noteScroll(t: Trace, e: { origin?: { kind?: string }; offset?: number; bodyRows?: number; contentRows?: number }): void {
-  const kind = String(e.origin?.kind ?? 'none')
-  t.scrollEvents += 1
-  t.byOrigin = { ...t.byOrigin, [kind]: (t.byOrigin[kind] ?? 0) + 1 }
-  t.lastScrolls = [...t.lastScrolls, `${kind} @${e.offset ?? '?'} body ${e.bodyRows ?? '?'} content ${e.contentRows ?? '?'}`].slice(-6)
 }
 
 /** Blank rows at the very end of the pane. The desktop host works out how far the pane may scroll from its own count of

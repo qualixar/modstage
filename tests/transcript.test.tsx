@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { fakeBridge } from './fake-bridge.ts'
 import type { Bridge } from './fake-bridge.ts'
-import { followsLatest, rowKey } from '../hooks/ui/transcript.tsx'
+import { rowKey } from '../hooks/ui/transcript.tsx'
 
 // The transcript lives in the pane body (not in a Client) so the engine scrolls it. It must show what the
 // agent reported in full, expand a tool's whole output, page back through older events, and follow new
@@ -50,9 +50,3 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
-test('the pane follows new output only while the window sits at its end', () => {
-  expect(followsLatest(0, 40, 30)).toBe(true)     // everything fits
-  expect(followsLatest(60, 40, 100)).toBe(true)   // at the end
-  expect(followsLatest(59, 40, 100)).toBe(false)  // one row up (one wheel notch) is already scrolled up: it must not be undone
-  expect(followsLatest(20, 40, 100)).toBe(false)  // scrolled up
-})

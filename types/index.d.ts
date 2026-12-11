@@ -125,8 +125,6 @@ declare module 'claude-code' {
       openRows: string[]
       /** how many of the newest events the transcript draws */
       shown: number
-      /** whether the pane scrolls to new output (true until the person scrolls up) */
-      following: boolean
       /** the user's last own prompt: seconds since the epoch, the decision it states, and whether one decide used it (never its text) */
       userPrompt: { at: number; decision: string; used: boolean; approval: string }
       /** this session's capability at the bridge (held in host memory, never on disk) and its board peer id */

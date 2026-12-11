@@ -5,8 +5,7 @@ import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.t
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { DEFAULT_VIEW, drawTelemetry, filterEvents, shown, toggleBlock } from '../hooks/ui/panels.tsx'
-import { boardSig, clockWanted, endPadRows, LIVE_WITHIN_S, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
-import { followsLatest } from '../hooks/ui/transcript.tsx'
+import { boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
 import { headParts } from '../hooks/ui/head.ts'
@@ -364,19 +363,16 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
 }
 
-test('every block can be closed and opened again, and a press near the top of the pane stops it following the transcript', () => {
-  for (const b of ['launcher', 'tiles', 'stream', 'telemetry', 'board'] as const) {
+test('every block can be closed and opened again; only a move about the transcript jumps the pane to its end', () => {
+  for (const b of ['launcher', 'tiles', 'stream', 'telemetry', 'board', 'debug'] as const) {
     const once = toggleBlock(DEFAULT_VIEW, b)
-    expect(shown(once, b)).toBe(b === 'telemetry' || b === 'board')   // those two start closed, the rest start open
+    expect(shown(once, b)).toBe(b === 'telemetry' || b === 'board' || b === 'debug')   // those start closed, the rest start open
     expect(shown(toggleBlock(once, b), b)).toBe(!shown(once, b))
   }
-  // the person is reading near the top: none of these may be followed by a jump to the transcript's end
-  for (const type of ['toggleBlock', 'filter', 'search', 'boardTo', 'boardPost', 'refreshModels', 'restartBridge', 'cancelRestart', 'pickAgent', 'pickAutonomy', 'pickModel', 'pickEffort', 'earlier']) {
-    expect(releasesPane(type)).toBe(true)
-  }
-  // these are about the transcript itself, or start a run
-  for (const type of ['select', 'send', 'jump', 'interrupt', 'decide', 'launch', 'toggle', 'close', 'confirmClose', 'follow']) {
-    expect(releasesPane(type)).toBe(false)
+  for (const type of ['select', 'send', 'launch', 'follow']) expect(jumpsToEnd(type)).toBe(true)
+  // the person is working near the top: none of these may be followed by a jump away from it
+  for (const type of ['toggleBlock', 'filter', 'search', 'boardTo', 'boardPost', 'refreshModels', 'restartBridge', 'cancelRestart', 'pickAgent', 'pickAutonomy', 'pickModel', 'pickEffort', 'earlier', 'toggle', 'decide', 'close']) {
+    expect(jumpsToEnd(type)).toBe(false)
   }
 })
 
@@ -449,26 +445,6 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
-test('a trackpad sends a scroll event every few milliseconds: only a change of state is written, so the pane is not redrawn per event', () => {
-  let st = { following: true, lastOffset: 0 }
-  const writes: boolean[] = []
-  const send = (offset: number, bodyRows = 40, contentRows = 400) => {
-    const d = scrollDecision(st, { offset, bodyRows, contentRows })
-    st = { following: d.following, lastOffset: d.lastOffset }
-    writes.push(d.write)
-    return d
-  }
-  expect(send(360).following).toBe(true)                      // at the end, still following: nothing to write
-  expect(send(300).write).toBe(true)                          // first move up: following ends, one write
-  for (const o of [250, 200, 150, 100, 60, 90, 130, 170]) expect(send(o).write).toBe(false)   // dozens of events, no writes
-  expect(send(360).write).toBe(true)                          // back at the very end: following again, one write
-  expect(writes.filter(Boolean)).toHaveLength(2)
-  // the same rule as the transcript's own end test
-  for (const [o, b, c] of [[0, 40, 30], [360, 40, 400], [100, 40, 400], [359, 40, 400]] as const) {
-    expect(scrollDecision({ following: true, lastOffset: 0 }, { offset: o, bodyRows: b, contentRows: c }).following).toBe(followsLatest(o, b, c))
-  }
-})
-
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`the launcher and the stream close from inside their own card (${surface})`, async ($, on) => {
     const b: Bridge = { runs: { new00001: run('new00001', { events_log: [{ seq: 1, kind: 'message', text: 'All done here' }] }) }, decided: [], session: 'sess-A', agents: AGENTS }
@@ -507,18 +483,13 @@ test('the board is "unchanged" when only heartbeat times moved; a real change (s
   expect(boardSig({ ...base, mail: [{ kind: 'info', from_name: 'codex', body: 'hi' }] })).not.toBe(boardSig(base))
 })
 
-test('the debug counters count draws, scrolls by who made them, and keep the last few', () => {
+test('the debug counters count draws and keep the gaps between the last few', () => {
   const t = newTrace()
   noteRender(t, 1000); noteRender(t, 1250); noteRender(t, 1300)
   expect(t.renders).toBe(3)
   expect(t.renderGapsMs).toEqual([250, 50])
-  noteScroll(t, { origin: { kind: 'person' }, offset: 40, bodyRows: 30, contentRows: 90 })
-  noteScroll(t, { origin: { kind: 'program' }, offset: 0 })
-  noteScroll(t, {})
-  expect(t.scrollEvents).toBe(3)
-  expect(t.byOrigin).toEqual({ person: 1, program: 1, none: 1 })
-  for (let i = 0; i < 10; i++) noteScroll(t, { origin: { kind: 'person' }, offset: i })
-  expect(t.lastScrolls).toHaveLength(6)
+  for (let i = 0; i < 20; i++) noteRender(t, 1300 + 20 * (i + 1))
+  expect(t.renderGapsMs).toHaveLength(8)
 })
 
 for (const surface of ['desktop', 'terminal'] as const) {
@@ -530,7 +501,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await ui.find({ key: 'debug' })).toBeUndefined()
     await ui.press({ key: 'blk:debug' })
     expect(await ui.find({ key: 'debug' })).toBeTruthy()
-    expect(await ui.find({ text: /scroll events \d+/ })).toBeTruthy()
+    expect(await ui.find({ text: /draws \d+/ })).toBeTruthy()
     await ui.press({ key: 'close-debug' })
     expect(await ui.find({ key: 'debug' })).toBeUndefined()
     await ui.unmount()

@@ -9,13 +9,13 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { boardSig, clockWanted, endPadRows, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from './ui/calm.ts'
+import { boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
 import { widthFor } from './ui/head.ts'
 import { colourOf } from './ui/palette.ts'
-import { drawTranscript, FIRST_PAGE, followsLatest, PAGE } from './ui/transcript.tsx'
+import { drawTranscript, FIRST_PAGE, PAGE } from './ui/transcript.tsx'
 import { stackBand } from './ui/bands.ts'
 import type { Action, StageProps } from './ui/stage.tsx'
 
@@ -47,7 +47,6 @@ const answered = atom({ plugin: 'modstage', key: 'answered' } as const, {} as An
 // transcript view: rows the person expanded (run:seq), how many newest events are drawn, and whether the pane follows new output
 const openRows = atom({ plugin: 'modstage', key: 'openRows' } as const, [])
 const shown = atom({ plugin: 'modstage', key: 'shown' } as const, FIRST_PAGE)
-const following = atom({ plugin: 'modstage', key: 'following' } as const, true)
 // the last prompt the user themself submitted (seconds, as the bridge stamps approvals); stage_decide needs one newer than the approval
 // the user's last own prompt: when, the decision it states ('' when it states none), and the one waiting approval it
 // answers ('' when it names none or several were waiting). Never its text.
@@ -237,10 +236,8 @@ let polling = false
 let pollStarted = 0
 let beat = 0
 let stopTimer: (() => void) | null = null
-// the pane scrolls to its end after a draw that added output, while the person is following it
+// the pane jumps to the transcript's end once, after the person starts or picks a run, sends a message or presses ↓ Latest
 let wantEnd = false
-let lastOffset = 0 // where the person last left the pane, to tell a scroll up from a scroll down
-let lastGrowth = ''
 
 const isClaude = (id: string) => id.startsWith('claude:')
 /** Why a run may not work in this folder, or '' when it may: not an absolute path, the filesystem root, the home
@@ -353,12 +350,7 @@ function watchClaudeAgents(on: Parameters<Register>[0]): void {
 
 // whether the pane that was drawn last needs the redraw clock (see calm.ts); true until a render says otherwise
 let paneClock = true
-// the `following` atom, mirrored so that a press or a scroll that changes nothing writes nothing (which would redraw the pane)
-let followMirror = true
-async function setFollowing($: any, on: boolean): Promise<void> {
-  followMirror = on
-  await update($, following, () => on)
-}
+// what the poll last wrote, so an unchanged poll writes (and redraws) nothing
 let lastRunsSig = ''
 let lastInboxSig = ''
 let lastPartial = ''
@@ -449,13 +441,6 @@ async function poll($: any): Promise<void> {
         await update($, feed, old => [...old, ...fresh].slice(-1000))
       }
       if (String(d.partial ?? '') !== lastPartial) { lastPartial = String(d.partial ?? ''); await update($, partial, () => lastPartial) }
-      const sig = `${id}:${lastSeq}:${String(d.partial ?? '').length}`
-      if (sig !== lastGrowth) {
-        lastGrowth = sig
-        // follow only when the transcript is what is on screen: not while Telemetry, Board or Debug are open above it
-        const sections = (await read($, view)) as View
-        if ((await read($, following)) && !sections.open.length) wantEnd = true
-      }
     }
     if (Date.now() - lastSeenWrite >= SEEN_EVERY_MS) { lastSeenWrite = Date.now(); await update($, updatedAt, () => Date.now()) }
   } catch (err) {
@@ -468,7 +453,6 @@ async function poll($: any): Promise<void> {
 async function select($: any, id: string): Promise<void> {
   lastSeq = 0
   await update($, closing, () => '')
-  await setFollowing($, true)
   await update($, shown, () => FIRST_PAGE)
   wantEnd = true
   await update($, feed, () => [])
@@ -578,11 +562,8 @@ async function performPressed($: any, a: AnyAction, slot: string): Promise<void>
 /** Resolves false when the action failed (its error is shown as a toast), anything else when it went through. */
 async function performAction($: any, a: AnyAction): Promise<boolean | void> {
   try {
-    // a press near the top of the pane (a toggle, filter, launcher, board) must not be followed by a jump to the transcript's end
-    if (releasesPane(a.type)) {
-      wantEnd = false
-      await setFollowing($, false)
-    }
+    // only a move about the transcript itself jumps the pane to its end; a press near the top of the pane never does
+    if (jumpsToEnd(a.type)) wantEnd = true
     switch (a.type) {
       case 'select': return await select($, a.id)
       case 'send':
@@ -610,11 +591,7 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         if (a.block === 'board' || a.block === 'telemetry') await readBoard($)
         return
       }
-      case 'follow': {   // ↓ Latest: back to following the transcript's end
-        await setFollowing($, true)
-        wantEnd = true
-        return
-      }
+      case 'follow': return   // ↓ Latest: the jump is set above
       case 'filter': await update($, view, v => ({ ...v, filter: a.kind })); return
       case 'search': await update($, view, v => ({ ...v, search: a.text.trim().slice(0, 200) })); return
       case 'boardTo': await update($, view, v => ({ ...v, boardTo: a.to })); return
@@ -629,8 +606,6 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         await call($, 'POST', `/runs/${a.runId}/decide`,
           { approval_id: a.approvalId, choice: a.choice, by: 'panel' }); break
       case 'pickAgent':
-        wantEnd = false // the person is at the launcher, not at the end of the transcript: never pull the pane away
-        await setFollowing($, false)
         await update($, launchModel, () => '')
         await update($, launchEffort, () => '')
         await update($, launchAgent, () => a.engine); return
@@ -1290,19 +1265,6 @@ export const register: Register = on => {
     return stackBand(rest as any, 'modstage', mine as any) as any
   })
 
-  // The person scrolled the pane: follow new output only while the window sits at its end. Fires many times a second
-  // while a trackpad moves, so it writes only when the answer changes (see scrollDecision in calm.ts).
-  on('ui.scroll', { requestId: PANE } as any, async ($, e: any, next) => {
-    noteScroll(trace, e)
-    if (e.origin?.kind === 'person') {
-      const d = scrollDecision({ following: followMirror, lastOffset }, e)
-      lastOffset = d.lastOffset
-      if (!d.following) wantEnd = false   // any scroll up, or a rest short of the very end, cancels a pending snap to the end
-      if (d.write) await setFollowing($, d.following)
-    }
-    return next(e)
-  })
-
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     noteRender(trace, Date.now())
     await setup($)
@@ -1348,7 +1310,7 @@ export const register: Register = on => {
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null
-    const debugEl = blockShown(v, 'debug') ? drawDebug(els, trace, { following: await read($, following), wantEnd }, act) : null
+    const debugEl = blockShown(v, 'debug') ? drawDebug(els, trace, { wantEnd }, act) : null
     const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
     const boardNow = (await read($, board)) as BoardView | null
     const telemetryEl = blockShown(v, 'telemetry')
