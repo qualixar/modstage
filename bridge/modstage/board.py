@@ -402,6 +402,46 @@ _BOARDS: dict[str, Board] = {}
 _LOCK = threading.Lock()
 
 
+def _agent_rows(rows, viewer: str) -> list[dict]:
+    out = []
+    for r in rows:
+        row = {k: r[k] for k in ("run_id", "engine", "state", "heartbeat", "joined", "via")}
+        if r["owner"] == viewer:
+            row.update(label=r["label"], doing=r["doing"], session="this session")
+        else:
+            row.update(label="", doing="", session="another session")
+        out.append(row)
+    return out
+
+
+def peek_agents(cwd: str, viewer: str) -> list[dict]:
+    """The folder's roster as `viewer` may see it, without any effect on disk or in this bridge: a board that is not
+    live is opened immutable and read-only (no WAL or shm files are created, nothing is migrated, nothing is cached or
+    swept), and a folder without a board.db, or one reached through a link, reads as empty."""
+    root = os.path.realpath(cwd)
+    base, db = os.path.join(root, ".modstage"), os.path.join(root, ".modstage", "board.db")
+    if os.path.islink(base) or os.path.islink(db) or not os.path.isfile(db) or os.path.realpath(base) != base:
+        return []
+    with _LOCK:
+        live = _BOARDS.get(root)
+    if live is not None:
+        return _agent_rows(live._q("SELECT * FROM agents ORDER BY joined"), viewer)
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True, timeout=2.0)
+        try:
+            con.row_factory = sqlite3.Row
+            cols = {r[1] for r in con.execute("PRAGMA table_info(agents)").fetchall()}
+            sql = "SELECT * FROM agents ORDER BY joined"
+            rows = con.execute(sql).fetchall()
+            if "owner" not in cols:   # a board written by an older bridge: every row belongs to no session we know
+                rows = [{**dict(r), "owner": ""} for r in rows]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    return _agent_rows(rows, viewer)
+
+
 def board_for(cwd: str) -> Board:
     cwd = os.path.realpath(cwd)  # /tmp and /private/tmp, or a linked folder, share one board and its leases
     with _LOCK:

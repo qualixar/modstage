@@ -244,6 +244,14 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   .stage-layout:not(.expanded) .stage-main .feed-wrap { min-height: 420px; }
   .stage-layout:not(.expanded) .stage-main .feed.sz-md { max-height: 560px; }
 }
+/* browser tab only (html.web): no host sizes the page to its content, so the page may fill the window */
+html.web #root, html.web .shell { min-height: 100vh; }
+html.web .feed-wrap.expanded { min-height: calc(100vh - 150px); }
+html.web .feed-wrap.expanded .feed { min-height: 62vh; }
+@media (min-width: 980px) {
+  html.web .stage-layout:not(.expanded) .stage-main .feed-wrap { min-height: calc(100vh - 210px); }
+  html.web .stage-layout:not(.expanded) .stage-main .feed.sz-md { max-height: calc(100vh - 340px); }
+}
 @media (max-width: 540px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .stat { padding: 6px 8px; }

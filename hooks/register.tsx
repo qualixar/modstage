@@ -6,7 +6,7 @@ import { BRIDGE, env, kTok } from './bridge.ts'
 import { agentLaunchedBy, touchesBridge } from './guard.ts'
 import { boundTo, covers, decisionIn } from './decision.ts'
 import type { Json } from './bridge.ts'
-import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
+import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
 import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
@@ -337,10 +337,10 @@ function watchClaudeAgents(on: Parameters<Register>[0]): void {
   on('turn.complete', async ($, e: any, next) => {
     const id: string | undefined = e.agentId
     if (id && (await read($, claudeRuns)).some((r: RunSummary) => r.id === id)) {
-      const failed = e.reason === 'error' || e.reason === 'aborted' || e.reason === 'refusal'
+      const end = endStatus(e.reason)
       if (typeof e.text === 'string' && e.text.trim()) await push($, id, 'message', e.text.trim().split('\n')[0] ?? '')
       await update($, claudeRuns, (list: RunSummary[]) => list.map(r => r.id !== id ? r : {
-        ...r, status: failed ? 'error' : 'done', activity: failed ? String(e.reason) : 'finished',
+        ...r, status: end.status, activity: end.activity,
         elapsed_s: Math.round((Date.now() - ((r as any).startedAt ?? Date.now())) / 1000),
       }))
     }
@@ -370,9 +370,12 @@ function ensureTimer($: any): void {
 }
 
 let refreshingAgents = false
+let refreshingSince = 0
 async function refreshAgents($: any): Promise<StageAgent[]> {
-  if (refreshingAgents) return (await read($, agents)) as StageAgent[]   // one fetch at a time: an empty list is asked for at every poll
+  // one fetch at a time (an empty list is asked for at every poll); a fetch that never settles is given up on after 10 s
+  if (refreshingAgents && Date.now() - refreshingSince < 10_000) return (await read($, agents)) as StageAgent[]
   refreshingAgents = true
+  refreshingSince = Date.now()
   try {
     const d = await call($, 'GET', '/agents')
     await update($, agents, () => d.agents as StageAgent[])
@@ -480,12 +483,14 @@ async function restartBridge($: any, confirmed: boolean): Promise<boolean | void
 
 /** Read the folder's board for its section: the board and the messages waiting for this session (peeked, not cleared). */
 let boardReading = false
+let boardAgain = false   // asked for while a read was in flight (the Board opened during a peek): read once more when it ends
 
 async function readBoard($: any): Promise<void> {
   const open = (await read($, view)) as View
   const full = blockShown(open, 'board')
   // Telemetry alone only needs to know who else is on the board: a read-only peek that does not join it
-  if (boardReading || !(full || blockShown(open, 'telemetry'))) return
+  if (!(full || blockShown(open, 'telemetry'))) return
+  if (boardReading) { boardAgain = true; return }
   boardReading = true
   try {
     const cwd = await $.session.cwd()
@@ -501,6 +506,7 @@ async function readBoard($: any): Promise<void> {
     await update($, board, () => ({ error: String((err as Error).message ?? err) }))
   } finally {
     boardReading = false
+    if (boardAgain) { boardAgain = false; void readBoard($) }
   }
 }
 
@@ -565,9 +571,10 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
       case 'restartBridge': return await restartBridge($, a.confirmed)
       case 'cancelRestart': await update($, view, v => ({ ...v, confirmRestart: false })); return
       case 'toggleBlock': {
-        await update($, view, v => toggleBlock(v, a.block).view)
+        let release = false
+        await update($, view, v => { const got = toggleBlock(v, a.block); release = got.releasePane; return got.view })
         // opening Telemetry or Board: the section sits above the transcript, so new output must not pull the pane to its end
-        if ((a.block === 'telemetry' || a.block === 'board') && blockShown((await read($, view)) as View, a.block)) {
+        if (release) {
           wantEnd = false
           await update($, following, () => false)
         }

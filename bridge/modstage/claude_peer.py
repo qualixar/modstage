@@ -17,7 +17,7 @@ import time
 from typing import Callable
 
 from . import board_api
-from .board import all_boards, board_for
+from .board import all_boards, board_for, peek_agents
 
 # board operations a Claude session may perform on a folder's board
 OPS = ("board_read", "board_peek", "send", "claim", "release", "check_paths", "inbox", "board_post")
@@ -71,13 +71,14 @@ def peer_ids(owner: str, cwd: str) -> set[str]:
 
 def peek_roster(owner: str, cwd: str) -> dict:
     """Who is on this folder's board, as this session may see it. Read only: it never joins the board (no row for this
-    session, nothing for another surface's panel to list) and never creates a board in a folder that has none."""
-    cwd = os.path.realpath(os.path.expanduser(cwd))
+    session, nothing for another surface's panel to list), creates no board and no file, and leaves no board cached or
+    swept by this bridge."""
     if not owner:
         raise ValueError("a registered Claude Code session is required")
-    if not os.path.isfile(os.path.join(cwd, ".modstage", "board.db")):
-        return {"workspace": cwd, "agents": []}
-    return {"workspace": cwd, "agents": board_for(cwd).read(owner)["agents"]}
+    if not str(cwd or "").strip():
+        raise ValueError("cwd is required")
+    cwd = os.path.realpath(os.path.expanduser(cwd))
+    return {"workspace": cwd, "agents": peek_agents(cwd, owner)}
 
 
 def perform(op: str, body: dict, wake: Callable, owner: str) -> dict:

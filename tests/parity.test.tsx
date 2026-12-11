@@ -6,6 +6,7 @@ import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { DEFAULT_VIEW, filterEvents, toggleBlock } from '../hooks/ui/panels.tsx'
 import { drawHead } from '../hooks/ui/stage.tsx'
+import { endStatus } from '../hooks/claude-agents.ts'
 import { headParts } from '../hooks/ui/head.ts'
 
 // Claude Code parity with the Antigravity panel (8 Dec 2026): sign-in status, Ask/Auto and folder in the launcher,
@@ -372,4 +373,13 @@ test('opening Telemetry or Board releases the pane from following the transcript
   const h = toggleBlock(DEFAULT_VIEW, 'launcher')
   expect(h.view.hide).toEqual(['launcher'])
   expect(h.releasePane).toBe(false)
+})
+
+test('a Claude subagent that ends: errors and refusals fail, an abort is a stop, the rest finish', () => {
+  expect(endStatus('error').status).toBe('error')
+  expect(endStatus('refusal').status).toBe('error')
+  expect(endStatus('aborted')).toEqual({ status: 'interrupted', activity: 'stopped' })   // counted as finished, like a stopped bridge run
+  expect(endStatus('end_turn')).toEqual({ status: 'done', activity: 'finished' })
+  expect(endStatus(undefined).status).toBe('done')
+  expect(totals([run('a', { status: endStatus('aborted').status })] as any)).toMatchObject({ finished: 1, failed: 0 })
 })

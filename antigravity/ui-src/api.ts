@@ -7,6 +7,8 @@ declare global {
 }
 
 export const webMode = Boolean(window.__MODSTAGE_WEB__);
+// in a browser tab nothing resizes the page to its content, so the viewport-sized floors in template.html apply there
+if (webMode) document.documentElement.classList.add('web');
 
 let mcpApp: App | null = null;
 

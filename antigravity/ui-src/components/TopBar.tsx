@@ -64,7 +64,7 @@ export function TopBar({
   const boardAgentsCount = state.board?.agents?.length || 0;
   const activeTotal = working + cliOpen;
   const pillParts: string[] = [
-    working ? `${working} running` : cliOpen ? `${cliOpen} ready` : 'idle',
+    working ? `${working} working` : cliOpen ? `${cliOpen} ready` : 'idle',
   ];
   if (activeTotal > 0 && working > 0 && cliOpen > 0) {
     pillParts.push(`${cliOpen} ready`);

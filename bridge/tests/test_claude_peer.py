@@ -140,6 +140,27 @@ class BoardPeekTest(unittest.TestCase):
         self.assertEqual(self.peek(fresh)["agents"], [])
         self.assertFalse((Path(fresh) / ".modstage").exists())
 
+    def test_peek_of_a_board_from_an_earlier_bridge_writes_and_caches_nothing(self):
+        import os
+        from modstage import board as board_mod
+        board_api.perform("join", self.run, {}, self.woken.append)
+        root = os.path.realpath(self.run.cwd)
+        board_mod._BOARDS.pop(root).close()   # the board.db is on disk, no bridge holds it any more
+        before = sorted(os.listdir(os.path.join(root, ".modstage")))
+        got = self.peek(self.run.cwd)["agents"]
+        self.assertEqual([(a["run_id"], a["session"]) for a in got], [(self.run.id, "this session")])
+        self.assertEqual(sorted(os.listdir(os.path.join(root, ".modstage"))), before)   # no WAL, shm or gitignore appeared
+        self.assertNotIn(root, board_mod._BOARDS)   # and nothing keeps it for the keeper to sweep
+
+    def test_peek_through_a_linked_board_folder_reads_empty_and_asks_for_a_folder(self):
+        import os
+        real, fresh = tempfile.mkdtemp(), tempfile.mkdtemp()
+        os.symlink(real, os.path.join(fresh, ".modstage"))
+        Path(real, "board.db").write_text("not a board")
+        self.assertEqual(self.peek(fresh)["agents"], [])
+        with self.assertRaises(ValueError):
+            self.peek("")
+
     def test_peek_lists_agents_by_session_and_adds_no_claude_row(self):
         board_api.perform("join", self.run, {}, self.woken.append)
         got = self.peek(self.run.cwd)["agents"]

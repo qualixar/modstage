@@ -49,6 +49,14 @@ export function claudeToolDetail(tool: string, input: any): string {
   return rows.length === 1 && summary.includes(text.split(': ').slice(1).join(': ').slice(0, 100)) ? '' : clip(text)
 }
 
+/** How a Claude subagent's turn ended, in the statuses the panel counts: an error or a refusal is a failure, an abort is
+ *  a stop (finished, as for a bridge run the person interrupted), anything else is a clean finish. */
+export function endStatus(reason: unknown): { status: 'done' | 'error' | 'interrupted'; activity: string } {
+  if (reason === 'error' || reason === 'refusal') return { status: 'error', activity: String(reason) }
+  if (reason === 'aborted') return { status: 'interrupted', activity: 'stopped' }
+  return { status: 'done', activity: 'finished' }
+}
+
 /** Claude runs with a fresh elapsed time, for drawing. */
 export function liveClaude(list: RunSummary[]): RunSummary[] {
   const now = Date.now()
