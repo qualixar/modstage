@@ -43,8 +43,21 @@ export type Trace = {
   renders: number; renderGapsMs: number[]; lastRenderAt: number
   programmatic: number; boardReads: number; polls: number
   presses: number; lastPress: string   // clicks that reached the plugin, and what the last one asked for
+  widths: number[]                      // the last widths (columns) the host reported for the main pane
 }
-export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, programmatic: 0, boardReads: 0, polls: 0, presses: 0, lastPress: '–' })
+/** How far the width may swing and still count as the scrollbar showing or going, not a resize by the person. */
+export const SCROLLBAR_SWING = 4
+/** The width to lay the pane out at. Claude Code's plugin panel narrows by a few columns when its scrollbar shows: a layout
+ *  sized from the width then wraps differently, the scrollbar goes, the panel widens again, and the pane flickers without
+ *  end (screenshot, 2.1.345; 0.0.20 did it too). Within a scrollbar-sized swing the narrower width is kept, so both states
+ *  draw the same and the loop has nothing to feed on. */
+export function stableCols(prev: number, next: number): number {
+  if (!Number.isFinite(next) || next <= 0) return prev
+  if (prev > 0 && Math.abs(next - prev) <= SCROLLBAR_SWING) return Math.min(prev, next)
+  return next
+}
+
+export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, programmatic: 0, boardReads: 0, polls: 0, presses: 0, lastPress: '–', widths: [] })
 export function noteRender(t: Trace, nowMs: number): void {
   if (t.lastRenderAt) t.renderGapsMs = [...t.renderGapsMs, nowMs - t.lastRenderAt].slice(-8)
   t.lastRenderAt = nowMs
@@ -60,4 +73,4 @@ export function endPadRows(open: { sections: number; launcher: boolean; stream: 
 }
 
 /** Which build of the pane this is, shown in the footer and in Debug so a screen recording says what was running. Change it with the pane. */
-export const BUILD = 'side-panes-4'
+export const BUILD = 'side-panes-5'

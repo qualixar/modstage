@@ -6,7 +6,7 @@ import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { launcherView } from './start-pane.ts'
 import { DEFAULT_VIEW, drawTelemetry, filterEvents, liveBoardAgents, PANE_ID, shown, toggleBlock } from '../hooks/ui/panels.tsx'
-import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
+import { BUILD, stableCols, boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
 import { headParts } from '../hooks/ui/head.ts'
@@ -579,6 +579,48 @@ test('liveBoardAgents keeps everything but orchestrator rows of other Claude ses
   const r = liveBoardAgents(rows, now)
   expect(r.shown.map(x => x.run_id)).toEqual(['b', 'c', 'd'])
   expect(r.hidden).toBe(1)
+})
+
+// Screenshot (Claude Code 2.1.345, plugin panel): the pane flickered hard while scrolling, and ModStage 0.0.20 did too.
+// The panel narrows by a few columns when its scrollbar shows; a layout sized from the width then wraps differently, the
+// scrollbar goes, the panel widens, and round it goes. A small swing keeps the narrower width, so both states draw the same.
+test('stableCols keeps the narrower width through a scrollbar-sized swing, and follows a real resize', () => {
+  expect(stableCols(0, 100)).toBe(100)       // first draw
+  expect(stableCols(100, 97)).toBe(97)       // scrollbar shows: narrower
+  expect(stableCols(97, 100)).toBe(97)       // scrollbar goes: stay narrow, nothing reflows
+  expect(stableCols(97, 96)).toBe(96)
+  expect(stableCols(96, 120)).toBe(120)      // the person widened the panel
+  expect(stableCols(120, 80)).toBe(80)       // or narrowed it
+  expect(stableCols(80, NaN)).toBe(80)       // no width reported: keep the last
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the Debug pane lists the pane widths the host reported (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    await seed($, on)
+    const ui: any = await pane($, surface, 100)
+    await ui.press({ key: 'pane:debug' })
+    const dbg = await side($, surface, 'debug')
+    expect(await dbg.find({ text: /widths reported \d+/ })).toBeTruthy()
+    await dbg.unmount()
+    await ui.unmount()
+  })
+}
+
+test('the main pane keeps its layout width when the scrollbar comes and goes (100 → 97 → 100 columns)', async ($, on) => {
+  const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+  fakeBridge(on, b)
+  await seed($, on)
+  const at = async (cols: number) => {
+    const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage', props: { bodyColumns: cols } as any, viewport: { columns: cols + 10, rows: 80 } })
+    const widths = ((await ui.findAll({ type: 'Svg' })) as any[]).map(x => x.props.width).join(',')
+    await ui.unmount()
+    return widths
+  }
+  await at(100)
+  const narrow = await at(97)
+  expect(await at(100)).toBe(narrow)
 })
 
 test('the room left at the end of the pane grows with what is open, and has a ceiling', () => {

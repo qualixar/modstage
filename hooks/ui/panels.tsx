@@ -277,7 +277,7 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
 
 /** The Debug section: draw and poll counters, to see what the pane is doing while it is scrolled. Draw it, scroll, and
  *  watch "draws": it must not climb with the scrolling. */
-export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; programmatic: number; boardReads: number; polls: number; presses: number; lastPress: string },
+export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; programmatic: number; boardReads: number; polls: number; presses: number; lastPress: string; widths?: number[] },
                           state: { wantEnd: boolean }, act: (a: PanelAction) => void) {
   const { Box, Text, Button } = el
   return (
@@ -289,6 +289,7 @@ export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[];
       <Text wrap="wrap">draws {t.renders} · last gaps ms {t.renderGapsMs.join(' ') || '–'}</Text>
       <Text wrap="wrap">jumps to the end asked for {t.programmatic} · one pending {String(state.wantEnd)} · polls {t.polls} · board reads {t.boardReads}</Text>
       <Text wrap="wrap">presses {t.presses} · last {t.lastPress}</Text>
+      <Text wrap="wrap">widths reported {(t.widths ?? []).join(' ') || '–'} (a back-and-forth here is the scrollbar loop)</Text>
       <Text dimColor wrap="wrap">build {BUILD} · the pane does not listen to your scrolling; while you scroll, "draws" should stay put.</Text>
     </Box>
   )

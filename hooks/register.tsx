@@ -9,7 +9,7 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, START_PANE, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
+import { BUILD, stableCols, boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import { PANE_ID, PANE_TITLE } from './ui/panels.tsx'
 import type { BoardView, PaneName, PanelAction, View } from './ui/panels.tsx'
@@ -234,6 +234,10 @@ const askedBefore = new Set<string>()
 
 let lastSeq = 0
 let polling = false
+// the widths the panes were last laid out at (see stableCols)
+let mainCols = 0
+let telemetryCols = 0
+let startCols = 0
 let pollStarted = 0
 let beat = 0
 let stopTimer: (() => void) | null = null
@@ -1311,7 +1315,7 @@ export const register: Register = on => {
     const els: any = $.ui.resolve(e)
     const { Box } = els
     const { all } = await allRunsOf($)
-    const cols = Number((e.props as any).bodyColumns)
+    const cols = telemetryCols = stableCols(telemetryCols, Number((e.props as any).bodyColumns))
     const boardNow = (await read($, board)) as BoardView | null
     const act = (a: AnyAction) => void perform($, a)
     return <Box flexDirection="column" rowGap={1}>{drawTelemetry(els, all as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow?.agents), act)}</Box>
@@ -1342,7 +1346,7 @@ export const register: Register = on => {
     const { Box } = els
     const act = (a: AnyAction) => void perform($, a)
     const plugged = (await read($, agents)) as StageAgent[]
-    const cols = Number((e.props as any).bodyColumns)
+    const cols = startCols = stableCols(startCols, Number((e.props as any).bodyColumns))
     const px = els.Svg && (e as any).surface !== 'terminal' ? widthFor(cols > 2 ? cols - 2 : undefined) : undefined
     const look = { desktop: !!px, px: px ?? 0 }
     return (
@@ -1386,7 +1390,9 @@ export const register: Register = on => {
       hideTiles: !blockShown(v, 'tiles'),
     }
     const run = allRuns.find(r => r.id === sel)
-    const cols = Number((e.props as any).bodyColumns)
+    const reported = Number((e.props as any).bodyColumns)
+    if (Number.isFinite(reported) && reported > 0 && trace.widths[trace.widths.length - 1] !== reported) trace.widths = [...trace.widths, reported].slice(-10)
+    const cols = mainCols = stableCols(mainCols, reported)
     const px = els.Svg && (e as any).surface !== 'terminal' ? widthFor(cols > 2 ? cols - 2 : undefined) : undefined
     const look = { desktop: !!px, px: px ?? 0 } // a card's inside is about as wide as the head: the pane less its border and padding
     const pressedNow = (await read($, pressed)) as Record<string, 'busy' | 'done'>
