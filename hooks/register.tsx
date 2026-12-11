@@ -7,7 +7,7 @@ import { agentLaunchedBy, touchesBridge } from './guard.ts'
 import { boundTo, covers, decisionIn } from './decision.ts'
 import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
-import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
+import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, START_PANE, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
 import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
@@ -573,6 +573,14 @@ async function performPressed($: any, a: AnyAction, slot: string): Promise<void>
   if (asked) await update($, answered, m => drop(m, asked.id) as any).catch(() => undefined)
 }
 
+// whether this session opened the desktop's Start tab (the terminal keeps the form in the main pane and never opens it)
+let startOpen = false
+async function closeStart($: any): Promise<void> {
+  if (!startOpen) return
+  startOpen = false
+  await $.ui.close({ id: START_PANE }).catch(() => undefined)
+}
+
 /** Resolves false when the action failed (its error is shown as a toast), anything else when it went through. */
 async function performAction($: any, a: AnyAction): Promise<boolean | void> {
   try {
@@ -632,7 +640,12 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
       case 'pickAgent':
         await update($, launchModel, () => '')
         await update($, launchEffort, () => '')
-        await update($, launchAgent, () => a.engine); return
+        await update($, launchAgent, () => a.engine)
+        if (a.engine && a.pane) {
+          startOpen = true
+          await $.ui.open({ id: START_PANE, title: 'ModStage Start', focus: true })
+        } else if (!a.engine) await closeStart($)
+        return
       case 'pickModel': {
         await update($, launchModel, () => a.model)
         // a level the new model does not take is dropped, never sent
@@ -662,6 +675,7 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
           await trackClaude($, spawned.agentId, spawned.model ?? (a.model || null), { prompt: a.prompt, description })
           await update($, launchAgent, () => '')
           await update($, launchModel, () => '')
+          await closeStart($)
           await select($, `claude:${spawned.agentId}`)
           $.ui.toast(`Started a Claude subagent${spawned.model ? ` on ${spawned.model}` : ''}`)
           return
@@ -679,6 +693,7 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         await update($, launchEffort, () => '')
         await update($, launchAutonomy, () => 'ask') // every new run starts safe again
         setDraft(FOLDER_DRAFT, '') // and in the session's folder unless a folder is typed again
+        await closeStart($)
         await select($, started.id)
         $.ui.toast(`Started ${a.engine}${a.model ? ` on ${a.model}` : ''}${a.autonomy === 'auto' ? ' (auto)' : ''} · run ${started.id}`)
         return
@@ -1321,6 +1336,24 @@ export const register: Register = on => {
     return <Box flexDirection="column" rowGap={1}>{drawDebug(els, trace, { wantEnd }, act)}</Box>
   })
 
+  // the desktop's Start tab: the picked agent's form, at the top of a pane of its own
+  on('ui.render', { component: 'Pane', requestId: START_PANE }, async ($, e) => {
+    const els: any = $.ui.resolve(e)
+    const { Box } = els
+    const act = (a: AnyAction) => void perform($, a)
+    const plugged = (await read($, agents)) as StageAgent[]
+    const cols = Number((e.props as any).bodyColumns)
+    const px = els.Svg && (e as any).surface !== 'terminal' ? widthFor(cols > 2 ? cols - 2 : undefined) : undefined
+    const look = { desktop: !!px, px: px ?? 0 }
+    return (
+      <Box flexDirection="column" rowGap={1}>
+        {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel),
+          e.surface !== 'mobile', act, await read($, launchEffort), (await read($, pressed)) as Record<string, 'busy' | 'done'>, look,
+          { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home), part: 'form' })}
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     noteRender(trace, Date.now())
     await setup($)
@@ -1362,7 +1395,7 @@ export const register: Register = on => {
       <Box key="native-launch" flexDirection="column" rowGap={1}>
         {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look,
           { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home),
-            onClose: () => act({ type: 'toggleBlock', block: 'launcher' }) })}
+            onClose: () => act({ type: 'toggleBlock', block: 'launcher' }), ...(look.desktop ? { part: 'picker' as const } : {}) })}
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null

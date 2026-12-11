@@ -4,6 +4,7 @@ import type { Bridge } from './fake-bridge.ts'
 import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.ts'
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
+import { launcherView } from './start-pane.ts'
 import { DEFAULT_VIEW, drawTelemetry, filterEvents, liveBoardAgents, PANE_ID, shown, toggleBlock } from '../hooks/ui/panels.tsx'
 import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { drawHead } from '../hooks/ui/stage.tsx'
@@ -98,7 +99,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS }
     fakeBridge(on, b)
     await withPoll($)
-    const ui: any = await pane($, surface)
+    const ui: any = await launcherView($, await pane($, surface), surface)
     await ui.press({ key: 'pick:qoder' })
     expect(await ui.find({ text: /Qoder is not signed in\. Run `qodercli login` in a terminal/ })).toBeTruthy()
     await ui.press({ key: 'pick:codex' })
@@ -233,7 +234,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS }
     fakeBridge(on, b)
     await withPoll($)
-    const ui: any = await pane($, surface)
+    const ui: any = await launcherView($, await pane($, surface), surface)
     await ui.press({ key: 'pick:codex' })
     await ui.input({ key: 'launch-folder', text: '~' })
     await ui.input({ key: 'launch-task:codex', text: 'clean up' })
@@ -253,7 +254,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
     const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS }
     fakeBridge(on, b)
     await withPoll($)
-    const ui: any = await pane($, surface)
+    const ui: any = await launcherView($, await pane($, surface), surface)
     await ui.press({ key: 'pick:claude' })
     expect(await ui.find({ key: 'launch-task:claude' })).toBeTruthy()
     expect(await ui.find({ key: 'autonomy:auto' })).toBeUndefined()

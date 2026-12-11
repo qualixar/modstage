@@ -16,7 +16,7 @@ export type NativeAction =
   | { type: 'jump'; id: string }
   | { type: 'close'; id: string }
   | { type: 'launch'; engine: string; prompt: string; autonomy: 'ask' | 'auto'; model: string; effort?: string; cwd?: string }
-  | { type: 'pickAgent'; engine: string }
+  | { type: 'pickAgent'; engine: string; pane?: boolean }
   | { type: 'pickAutonomy'; autonomy: 'ask' | 'auto' }
   | { type: 'confirmClose'; id: string }
   | { type: 'pickModel'; model: string }
@@ -190,7 +190,7 @@ function picker(el: any, ready: StageAgent[], missing: StageAgent[], picked: str
       <Box key={`pickcol:${a.id}`} flexDirection="column" alignItems="center" rowGap={0}>
         <Svg key={`face:${a.id}`} source={face.source} alt={`${a.name}${installed ? '' : ', not installed'}`} width={face.size} height={face.size} />
         <Button key={`pick:${a.id}`} label={installed ? `${on ? '● ' : ''}${a.name}` : `${a.name}`} variant={on ? 'primary' : undefined}
-          onPress={() => act({ type: 'pickAgent', engine: on ? '' : a.id })} />
+          onPress={() => act({ type: 'pickAgent', engine: on ? '' : a.id, pane: true })} />
         {installed ? null : <Text dimColor>not installed</Text>}
       </Box>
     )
@@ -206,7 +206,12 @@ function picker(el: any, ready: StageAgent[], missing: StageAgent[], picked: str
  *  its task box right below; clicking it again (or Cancel) closes it. Runs start in safe (ask) mode. */
 /** What the launcher starts a run with besides the agent, model and effort. `folder` is the session's own folder (the
  *  default); a path typed into the folder box replaces it. */
-export type LaunchOpts = { autonomy?: 'ask' | 'auto'; folder?: string; onClose?: () => void }
+export type LaunchOpts = { autonomy?: 'ask' | 'auto'; folder?: string; onClose?: () => void; part?: 'picker' | 'form' }
+
+/** The desktop's Start tab: the picked agent's form, in a pane of its own. In the main pane the form (text boxes, chips)
+ *  made the pane flicker while scrolling and stop short of the task box, so on the desktop the main pane shows the
+ *  picker alone. */
+export const START_PANE = 'modstage-start'
 
 /** Where the folder box keeps what was typed (one box, shared by every agent: the folder is the task's, not the agent's). */
 export const FOLDER_DRAFT = 'launch-cwd'
@@ -230,6 +235,11 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
     const autonomy = a.protocol === 'subagent' ? 'ask' : (opts.autonomy ?? 'ask')
     act({ type: 'launch', engine: a.id, prompt, autonomy, model, effort, ...(cwd ? { cwd } : {}) }) // the draft is emptied once it has started
   }
+  const showPicker = opts.part !== 'form'
+  const showForm = opts.part !== 'picker'
+  if (!showPicker && !agent && !absent) {
+    return <Text key="launcher" dimColor wrap="wrap">Pick an agent in the ModStage tab: its task box opens here.</Text>
+  }
   return (
     <Box key="launcher" flexDirection="column" borderStyle="round" borderColor={agent?.color ?? LINE} paddingX={1} rowGap={1}>
       {titleRow(el, look, {
@@ -246,7 +256,7 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           <Button key="close-launcher" label="✕ Close" onPress={() => opts.onClose?.()} />
         </Box>
       ) : null}
-      {look.desktop && el.Svg ? picker(el, ready, missing, picked, act) : (
+      {!showPicker ? null : look.desktop && el.Svg ? picker(el, ready, missing, picked, act) : (
         row(el, 'agents', 'agent', [
         ...ready.map(a => (
           <Button key={`pick:${a.id}`} label={`${a.id === picked ? '● ' : '+ '}${a.name}`}
@@ -258,7 +268,7 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
             onPress={() => act({ type: 'pickAgent', engine: a.id === picked ? '' : a.id })} />
         )),
       ]))}
-      {absent ? (
+      {showForm && absent ? (
         <Box key={`missing:${absent.id}`} flexDirection="column">
           <Text wrap="wrap"><Text color={WARN} bold>{absent.name} is not installed on this machine.</Text></Text>
           <Text wrap="wrap">{installLine(absent)}</Text>
@@ -268,7 +278,7 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           </Box>
         </Box>
       ) : null}
-      {agent ? (
+      {showForm && agent ? (
         <Box key={`task:${agent.id}`} flexDirection="column" rowGap={1}>
           <Text wrap="truncate-end">
             <Text color={agent.color ?? '#CDD6F4'} bold>{agent.name}</Text>

@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { launcherView } from './start-pane.ts'
 
 const AGENTS = [
   { id: 'codex', name: 'Codex', installed: true, version: '1', steer: 'native', color: '#7AA2F7', command: 'codex', note: '',
@@ -37,10 +38,10 @@ for (const surface of ['desktop', 'terminal'] as const) {
     fakeBridge(on, posted)
     const listed: any = await $.tool.call({ tool: 'mcp__modstage__stage_agents' } as any)
     expect(String(listed.result ?? listed.text)).toContain('kimi · Kimi · NOT installed. Install it: see https://github.com/MoonshotAI/kimi-cli')
-    const ui: any = await $.ui.mount({
+    const ui: any = await launcherView($, await $.ui.mount({
       plugin: 'modstage', surface, component: 'Pane', requestId: 'modstage',
       props: {} as any, viewport: { columns: 110, rows: 40 },
-    })
+    }), surface)
     expect(await ui.find({ key: 'pick:codex' })).toBeDefined()
     expect(await ui.find({ key: 'pick:grok' })).toBeDefined()
     expect(await ui.find({ key: 'pick:kimi' })).toBeDefined()  // a missing CLI is a button too, so a click is never dead
@@ -86,10 +87,10 @@ for (const surface of ['desktop', 'terminal'] as const) {
     ;(globalThis as any).toasts = []
     fakeBridge(on, posted, spawned, sent)
     await $.tool.call({ tool: 'mcp__modstage__stage_agents' } as any)
-    const ui: any = await $.ui.mount({
+    const ui: any = await launcherView($, await $.ui.mount({
       plugin: 'modstage', surface, component: 'Pane', requestId: 'modstage',
       props: {} as any, viewport: { columns: 110, rows: 40 },
-    })
+    }), surface)
     await ui.press({ key: 'pick:claude' })
     await ui.press({ key: 'model:haiku' })
     await ui.input({ key: 'launch-task:claude', text: 'list the TODOs in this repo' })
@@ -117,5 +118,47 @@ test('on the desktop every agent is a robot over a button with its name, and not
   expect(alts.some(a => /^Start an agent/.test(a))).toBe(true)          // the card's title row
   for (const x of (await ui.findAll({ type: 'Svg' })) as any[]) expect(x.props.isInteractive).toBeUndefined()
   expect(await ui.find({ key: 'pick:codex' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// Recording (desktop): after picking any agent the main pane flickered while scrolling and would not reach the task box,
+// so no agent could be started or chatted with. The side tabs (Telemetry, Board) always scrolled well: on the desktop a
+// pick now opens its form in a tab of its own, at the top, and the main pane keeps no text box for it.
+test('on the desktop, picking an agent opens its task form in a Start tab; Start launches it and closes the tab', async ($, on) => {
+  mock.env(on, { HOME: '/home/test' })
+  const posted: any[] = []
+  fakeBridge(on, posted)
+  const opened: any[] = []; const closed: any[] = []
+  on('ui.open', async (_$: any, e: any) => { opened.push(e); return { value: undefined } })
+  on('ui.close', async (_$: any, e: any) => { closed.push(e); return { value: undefined } })
+  await $.tool.call({ tool: 'mcp__modstage__stage_agents' } as any)
+  const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage', props: {} as any, viewport: { columns: 110, rows: 40 } })
+  await ui.press({ key: 'pick:codex' })
+  expect(await ui.find({ key: 'launch-task:codex' })).toBeUndefined()      // no text box in the main pane
+  expect(opened.map(o => o.id)).toContain('modstage-start')
+  const start: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage-start', props: {} as any, viewport: { columns: 110, rows: 40 } })
+  expect(await start.find({ key: 'pick:grok' })).toBeUndefined()           // the form only, no second picker
+  await start.press({ key: 'model:gpt-6-luna' })
+  await start.input({ key: 'launch-task:codex', text: 'write tests' })
+  expect(posted).toHaveLength(1)
+  expect(posted[0]).toMatchObject({ engine: 'codex', model: 'gpt-6-luna', autonomy: 'ask' })
+  expect(closed.map(c => c.id)).toContain('modstage-start')
+  await start.unmount()
+  await ui.unmount()
+})
+
+test('on the desktop, Cancel in the Start tab drops the pick and closes the tab', async ($, on) => {
+  mock.env(on, { HOME: '/home/test' })
+  fakeBridge(on, [])
+  const closed: any[] = []
+  on('ui.open', async () => ({ value: undefined }))
+  on('ui.close', async (_$: any, e: any) => { closed.push(e); return { value: undefined } })
+  await $.tool.call({ tool: 'mcp__modstage__stage_agents' } as any)
+  const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage', props: {} as any, viewport: { columns: 110, rows: 40 } })
+  await ui.press({ key: 'pick:grok' })
+  const start: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage-start', props: {} as any, viewport: { columns: 110, rows: 40 } })
+  await start.press({ key: 'launch-cancel' })
+  expect(closed.map(c => c.id)).toContain('modstage-start')
+  await start.unmount()
   await ui.unmount()
 })
