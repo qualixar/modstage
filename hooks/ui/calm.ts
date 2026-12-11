@@ -35,3 +35,34 @@ export function scrollDecision(now: { following: boolean; lastOffset: number },
   const atEnd = !up && ((e.contentRows ?? 0) <= (e.bodyRows ?? 0) || (e.offset ?? 0) + (e.bodyRows ?? 0) >= (e.contentRows ?? 0))
   return { following: atEnd, lastOffset, write: atEnd !== now.following }
 }
+
+/** A board's identity for redraw purposes: what the Board section shows. Not the agents' heartbeat times: reading the board
+ *  moves this session's own heartbeat, so every read would otherwise look like a change and redraw the pane. */
+export function boardSig(b: { workspace?: string; agents?: Array<Record<string, any>>; claims?: Array<Record<string, any>>; log?: string[]; mail?: Array<Record<string, any>>; error?: string }): string {
+  return JSON.stringify({
+    w: b.workspace, e: b.error,
+    a: (b.agents ?? []).map(a => [a.run_id, a.engine, a.state, a.doing, a.label, a.session, a.via]),
+    c: (b.claims ?? []).map(c => [c.path, c.mode, c.holder_name, c.expired]),
+    l: b.log, m: (b.mail ?? []).map(m => [m.kind, m.from_name, m.body]),
+  })
+}
+
+/** What the Debug section shows: how often the pane was drawn and scrolled, and by whom. Counters only: reading them
+ *  never writes state, so showing them cannot disturb the thing they measure. */
+export type Trace = {
+  renders: number; renderGapsMs: number[]; lastRenderAt: number
+  scrollEvents: number; byOrigin: Record<string, number>; lastScrolls: string[]
+  programmatic: number; boardReads: number; polls: number
+}
+export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, scrollEvents: 0, byOrigin: {}, lastScrolls: [], programmatic: 0, boardReads: 0, polls: 0 })
+export function noteRender(t: Trace, nowMs: number): void {
+  if (t.lastRenderAt) t.renderGapsMs = [...t.renderGapsMs, nowMs - t.lastRenderAt].slice(-8)
+  t.lastRenderAt = nowMs
+  t.renders += 1
+}
+export function noteScroll(t: Trace, e: { origin?: { kind?: string }; offset?: number; bodyRows?: number; contentRows?: number }): void {
+  const kind = String(e.origin?.kind ?? 'none')
+  t.scrollEvents += 1
+  t.byOrigin = { ...t.byOrigin, [kind]: (t.byOrigin[kind] ?? 0) + 1 }
+  t.lastScrolls = [...t.lastScrolls, `${kind} @${e.offset ?? '?'} body ${e.bodyRows ?? '?'} content ${e.contentRows ?? '?'}`].slice(-6)
+}

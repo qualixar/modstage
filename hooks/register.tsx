@@ -9,8 +9,8 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { clockWanted, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from './ui/calm.ts'
-import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
+import { boardSig, clockWanted, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from './ui/calm.ts'
+import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
 import { widthFor } from './ui/head.ts'
@@ -370,9 +370,10 @@ function ensureTimer($: any): void {
     beat += 1
     if (wantEnd) {
       wantEnd = false
+      trace.programmatic += 1
       void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => {})   // the pane may be closed
     }
-    if (beat % 4 === 0) void poll($)
+    if (beat % 4 === 0) { trace.polls += 1; void poll($) }
     if (beat % 12 === 0) void readBoard($)
     if (beat % 240 === 0) void refreshAgents($)
     if (paneClock && (!env.useClient || clientFault)) {
@@ -451,7 +452,9 @@ async function poll($: any): Promise<void> {
       const sig = `${id}:${lastSeq}:${String(d.partial ?? '').length}`
       if (sig !== lastGrowth) {
         lastGrowth = sig
-        if (await read($, following)) wantEnd = true
+        // follow only when the transcript is what is on screen: not while Telemetry, Board or Debug are open above it
+        const sections = (await read($, view)) as View
+        if ((await read($, following)) && !sections.open.length) wantEnd = true
       }
     }
     if (Date.now() - lastSeenWrite >= SEEN_EVERY_MS) { lastSeenWrite = Date.now(); await update($, updatedAt, () => Date.now()) }
@@ -501,9 +504,10 @@ async function restartBridge($: any, confirmed: boolean): Promise<boolean | void
 /** Read the folder's board for its section: the board and the messages waiting for this session (peeked, not cleared). */
 let boardReading = false
 let lastBoardSig = ''
+const trace = newTrace()   // counters for the Debug section
 /** The board atom, written only when the board changed: it is read every 3 s and mostly says the same thing. */
 async function setBoard($: any, next: BoardView): Promise<void> {
-  const sig = JSON.stringify(next)
+  const sig = boardSig(next)
   if (sig === lastBoardSig) return
   lastBoardSig = sig
   await update($, board, () => next)
@@ -519,6 +523,7 @@ async function readBoard($: any): Promise<void> {
   boardReading = true
   try {
     const cwd = await $.session.cwd()
+    trace.boardReads += 1
     if (full) {
       const b = await claudeBoard($, 'board_read', { cwd })
       const mail = (await claudeBoard($, 'inbox', { cwd, peek: true })).messages as Array<Record<string, any>>
@@ -1288,6 +1293,7 @@ export const register: Register = on => {
   // The person scrolled the pane: follow new output only while the window sits at its end. Fires many times a second
   // while a trackpad moves, so it writes only when the answer changes (see scrollDecision in calm.ts).
   on('ui.scroll', { requestId: PANE } as any, async ($, e: any, next) => {
+    noteScroll(trace, e)
     if (e.origin?.kind === 'person') {
       const d = scrollDecision({ following: followMirror, lastOffset }, e)
       lastOffset = d.lastOffset
@@ -1298,6 +1304,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    noteRender(trace, Date.now())
     await setup($)
     const els: any = $.ui.resolve(e)
     const { Box, Text } = els
@@ -1341,6 +1348,7 @@ export const register: Register = on => {
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null
+    const debugEl = blockShown(v, 'debug') ? drawDebug(els, trace, { following: await read($, following), wantEnd }, act) : null
     const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
     const boardNow = (await read($, board)) as BoardView | null
     const telemetryEl = blockShown(v, 'telemetry')
@@ -1377,6 +1385,7 @@ export const register: Register = on => {
         {inboxEl}
         {head}
         {toolsEl}
+        {debugEl}
         {telemetryEl}
         {boardEl}
         {launcherEl}

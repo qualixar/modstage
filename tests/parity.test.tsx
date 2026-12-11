@@ -5,7 +5,7 @@ import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.t
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { DEFAULT_VIEW, drawTelemetry, filterEvents, shown, toggleBlock } from '../hooks/ui/panels.tsx'
-import { clockWanted, LIVE_WITHIN_S, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
+import { boardSig, clockWanted, LIVE_WITHIN_S, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { followsLatest } from '../hooks/ui/transcript.tsx'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
@@ -497,3 +497,42 @@ test('the header stays "live" between two writes of the last-heard-from time', (
   expect(all(6)).not.toContain('stalled')
   expect(all(LIVE_WITHIN_S + 10)).toContain('stalled')
 })
+
+test('the board is "unchanged" when only heartbeat times moved; a real change (state, claim, message) is a change', () => {
+  const base = { workspace: '/w', agents: [{ run_id: 'claude-1', engine: 'claude', state: 'working', heartbeat: 100, joined: 1, via: 'claude', label: 'me', doing: 'x', session: 'this session' }], claims: [], log: ['a'], mail: [] }
+  const later = { ...base, agents: [{ ...base.agents[0]!, heartbeat: 103 }] }
+  expect(boardSig(later)).toBe(boardSig(base))   // every board read moves this session's own heartbeat
+  expect(boardSig({ ...base, agents: [{ ...base.agents[0]!, state: 'done' }] })).not.toBe(boardSig(base))
+  expect(boardSig({ ...base, claims: [{ path: 'a.py', mode: 'exclusive', holder_name: 'codex' }] })).not.toBe(boardSig(base))
+  expect(boardSig({ ...base, mail: [{ kind: 'info', from_name: 'codex', body: 'hi' }] })).not.toBe(boardSig(base))
+})
+
+test('the debug counters count draws, scrolls by who made them, and keep the last few', () => {
+  const t = newTrace()
+  noteRender(t, 1000); noteRender(t, 1250); noteRender(t, 1300)
+  expect(t.renders).toBe(3)
+  expect(t.renderGapsMs).toEqual([250, 50])
+  noteScroll(t, { origin: { kind: 'person' }, offset: 40, bodyRows: 30, contentRows: 90 })
+  noteScroll(t, { origin: { kind: 'program' }, offset: 0 })
+  noteScroll(t, {})
+  expect(t.scrollEvents).toBe(3)
+  expect(t.byOrigin).toEqual({ person: 1, program: 1, none: 1 })
+  for (let i = 0; i < 10; i++) noteScroll(t, { origin: { kind: 'person' }, offset: i })
+  expect(t.lastScrolls).toHaveLength(6)
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the Debug section opens from the tool row and closes from inside (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    await seed($, on)
+    const ui: any = await pane($, surface, 100)
+    expect(await ui.find({ key: 'debug' })).toBeUndefined()
+    await ui.press({ key: 'blk:debug' })
+    expect(await ui.find({ key: 'debug' })).toBeTruthy()
+    expect(await ui.find({ text: /scroll events \d+/ })).toBeTruthy()
+    await ui.press({ key: 'close-debug' })
+    expect(await ui.find({ key: 'debug' })).toBeUndefined()
+    await ui.unmount()
+  })
+}

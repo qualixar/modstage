@@ -20,7 +20,7 @@ export type PanelAction =
   | { type: 'follow' }
 
 /** Blocks a person can hide (launcher, stat tiles, the run's stream) or open (telemetry, board). */
-export type Block = 'launcher' | 'tiles' | 'stream' | 'telemetry' | 'board'
+export type Block = 'launcher' | 'tiles' | 'stream' | 'telemetry' | 'board' | 'debug'
 export type FilterKind = 'all' | 'messages' | 'tools' | 'edits' | 'thinking' | 'problems'
 export type View = { hide: Block[]; open: Block[]; filter: FilterKind; search: string; confirmRestart: boolean; boardTo: string }
 export const DEFAULT_VIEW: View = { hide: [], open: [], filter: 'all', search: '', confirmRestart: false, boardTo: 'all' }
@@ -55,19 +55,19 @@ const BAD = '#F7768E'
 
 /** Flip one block: Telemetry and Board open and close, the others hide and show. */
 export function toggleBlock(v: View, block: Block): View {
-  if (block === 'telemetry' || block === 'board') {
+  if (block === 'telemetry' || block === 'board' || block === 'debug') {
     return { ...v, open: v.open.includes(block) ? v.open.filter(b => b !== block) : [...v.open, block] }
   }
   return { ...v, hide: v.hide.includes(block) ? v.hide.filter(b => b !== block) : [...v.hide, block] }
 }
 
-export const shown = (v: View, b: Block): boolean => (b === 'telemetry' || b === 'board') ? v.open.includes(b) : !v.hide.includes(b)
+export const shown = (v: View, b: Block): boolean => (b === 'telemetry' || b === 'board' || b === 'debug') ? v.open.includes(b) : !v.hide.includes(b)
 
 /** The tool row: model refresh, bridge restart (two steps), and a toggle per block. */
 export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}) {
   const { Box, Text, Button } = el
   const toggle = (b: Block, on: string, off: string) => (
-    <Button key={`blk:${b}`} label={shown(v, b) ? on : off} variant={(b === 'telemetry' || b === 'board') && shown(v, b) ? 'primary' : undefined}
+    <Button key={`blk:${b}`} label={shown(v, b) ? on : off} variant={(b === 'telemetry' || b === 'board' || b === 'debug') && shown(v, b) ? 'primary' : undefined}
       onPress={() => act({ type: 'toggleBlock', block: b })} />
   )
   const busy = (slot: string, idle: string, working: string, done: string) =>
@@ -80,6 +80,7 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
         {toggle('launcher', 'Hide launcher', 'Show launcher')}
         {toggle('tiles', 'Hide stats', 'Show stats')}
         {toggle('stream', 'Hide stream', 'Show stream')}
+        {toggle('debug', '▾ Debug', '▸ Debug')}
         <Button key="tool:models" label={busy('tool:models', '↻ Models', 'Refreshing…', '✓ Refreshed')} onPress={() => act({ type: 'refreshModels' })} />
         {v.confirmRestart ? null
           : <Button key="tool:restart" label={busy('tool:restart', '⟲ Restart bridge', 'Restarting…', '✓ Restarted')} onPress={() => act({ type: 'restartBridge', confirmed: false })} />}
@@ -251,6 +252,25 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
             value={draftOf(SEARCH_DRAFT)} onInput={(t: string) => setDraft(SEARCH_DRAFT, t)} onSubmit={(t: string) => act({ type: 'search', text: t })} />
         </Box></Box>
       ) : null}
+    </Box>
+  )
+}
+
+/** The Debug section: draw, scroll and poll counters, to see what the pane is doing while it is scrolled. */
+export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; scrollEvents: number; byOrigin: Record<string, number>; lastScrolls: string[]; programmatic: number; boardReads: number; polls: number },
+                          state: { following: boolean; wantEnd: boolean }, act: (a: PanelAction) => void) {
+  const { Box, Text, Button } = el
+  const origins = Object.entries(t.byOrigin).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none yet'
+  return (
+    <Box key="debug" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
+      <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+        <Box flexShrink={1} minWidth={0}><Text wrap="truncate-end"><Text color={ACCENT} bold>Debug</Text><Text dimColor>  ·  what the pane is doing (counters, read when drawn)</Text></Text></Box>
+        <Button key="close-debug" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'debug' })} />
+      </Box>
+      <Text wrap="wrap">draws {t.renders} · last gaps ms {t.renderGapsMs.join(' ') || '–'}</Text>
+      <Text wrap="wrap">scroll events {t.scrollEvents} ({origins}) · scrolls the plugin asked for {t.programmatic}</Text>
+      <Text wrap="wrap">following {String(state.following)} · pending jump to end {String(state.wantEnd)} · polls {t.polls} · board reads {t.boardReads}</Text>
+      {t.lastScrolls.map((l, i) => <Text key={`ds:${i}`} dimColor wrap="truncate-end">  {l}</Text>)}
     </Box>
   )
 }
