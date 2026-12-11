@@ -1393,6 +1393,12 @@ export const register: Register = on => {
     const reported = Number((e.props as any).bodyColumns)
     if (Number.isFinite(reported) && reported > 0 && trace.widths[trace.widths.length - 1] !== reported) trace.widths = [...trace.widths, reported].slice(-10)
     const cols = mainCols = stableCols(mainCols, reported)
+    const sc = (e.props as any).scroll as { offset?: number; bodyRows?: number } | undefined
+    const screenRows = Number(sc?.bodyRows) || 0
+    if (sc) {
+      const said = `${Number(sc.offset) || 0}/${screenRows}`
+      if (trace.scrolls[trace.scrolls.length - 1] !== said) trace.scrolls = [...trace.scrolls, said].slice(-12)
+    }
     const px = els.Svg && (e as any).surface !== 'terminal' ? widthFor(cols > 2 ? cols - 2 : undefined) : undefined
     const look = { desktop: !!px, px: px ?? 0 } // a card's inside is about as wide as the head: the pane less its border and padding
     const pressedNow = (await read($, pressed)) as Record<string, 'busy' | 'done'>
@@ -1441,7 +1447,7 @@ export const register: Register = on => {
         {transcript}
         {bottom}
         <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT) · {BUILD}</Text>
-        <Box key="end-pad" height={endPadRows({ sections: 0, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') })} />
+        <Box key="end-pad" height={Math.max(endPadRows({ sections: 0, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') }), look.desktop ? screenRows : 0)} />
       </Box>
     )
   })

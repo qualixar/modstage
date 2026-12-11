@@ -44,6 +44,7 @@ export type Trace = {
   programmatic: number; boardReads: number; polls: number
   presses: number; lastPress: string   // clicks that reached the plugin, and what the last one asked for
   widths: number[]                      // the last widths (columns) the host reported for the main pane
+  scrolls: string[]                     // the last scroll offset/screen rows the engine reported for the main pane
 }
 /** How far the width may swing and still count as the scrollbar showing or going, not a resize by the person. */
 export const SCROLLBAR_SWING = 4
@@ -57,7 +58,7 @@ export function stableCols(prev: number, next: number): number {
   return next
 }
 
-export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, programmatic: 0, boardReads: 0, polls: 0, presses: 0, lastPress: '–', widths: [] })
+export const newTrace = (): Trace => ({ renders: 0, renderGapsMs: [], lastRenderAt: 0, programmatic: 0, boardReads: 0, polls: 0, presses: 0, lastPress: '–', widths: [], scrolls: [] })
 export function noteRender(t: Trace, nowMs: number): void {
   if (t.lastRenderAt) t.renderGapsMs = [...t.renderGapsMs, nowMs - t.lastRenderAt].slice(-8)
   t.lastRenderAt = nowMs
@@ -73,4 +74,4 @@ export function endPadRows(open: { sections: number; launcher: boolean; stream: 
 }
 
 /** Which build of the pane this is, shown in the footer and in Debug so a screen recording says what was running. Change it with the pane. */
-export const BUILD = 'side-panes-5'
+export const BUILD = 'side-panes-6'

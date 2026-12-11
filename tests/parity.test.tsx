@@ -623,6 +623,23 @@ test('the main pane keeps its layout width when the scrollbar comes and goes (10
   expect(await at(100)).toBe(narrow)
 })
 
+// "When I scroll down, it just comes up again to the same place": the engine bounds the scroll from its own row count,
+// and the desktop draws ModStage's pictures far taller than the rows it counts for them. With less than a screen counted,
+// every scroll down is answered with the top. On the desktop the pane ends with at least one screen of room.
+test('on the desktop the pane ends with at least a screen of room, and Debug shows the scroll the engine reported', async ($, on) => {
+  const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+  fakeBridge(on, b)
+  await seed($, on)
+  const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage',
+    props: { bodyColumns: 100, scroll: { offset: 7, bodyRows: 50 } } as any, viewport: { columns: 110, rows: 80 } })
+  expect(Number((await ui.find({ key: 'end-pad' }))?.props?.height)).toBe(50)
+  await ui.press({ key: 'pane:debug' })
+  const dbg = await side($, 'desktop', 'debug')
+  expect(await dbg.find({ text: /scroll reported 7\/50/ })).toBeTruthy()
+  await dbg.unmount()
+  await ui.unmount()
+})
+
 test('the room left at the end of the pane grows with what is open, and has a ceiling', () => {
   expect(endPadRows({ sections: 0, launcher: false, stream: false })).toBe(10)
   expect(endPadRows({ sections: 0, launcher: true, stream: true })).toBe(22)
