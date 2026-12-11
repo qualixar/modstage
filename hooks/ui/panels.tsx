@@ -261,7 +261,7 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
           <Button key={`flt:${k}`} label={`${v.filter === k ? '● ' : ''}${label}`} variant={v.filter === k ? 'primary' : undefined}
             onPress={() => act({ type: 'filter', kind: k })} />
         ))}
-        <Button key="follow-latest" label="↓ Latest" onPress={() => act({ type: 'follow' })} />
+
         <Button key="close-stream" label="✕ Hide stream" onPress={() => act({ type: 'toggleBlock', block: 'stream' })} />
         {narrowed ? <Text dimColor>{matching} of {total} steps</Text> : null}
       </Box>

@@ -456,7 +456,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
       await p.press({ key: `close-${name}` })   // the card's own Close closes its pane
       await p.unmount()
     }
-    expect(await ui.find({ key: 'follow-latest' })).toBeTruthy()
+    expect(await ui.find({ key: 'follow-latest' })).toBeUndefined()   // ModStage never scrolls the pane itself
     await ui.unmount()
   })
 }

@@ -6,7 +6,7 @@
 // A button that was just pressed shows what it did ("Allowing…", "✓ Allowed") for a moment, so a click is felt.
 import type { StageAgent, Pending, RunSummary } from '../../types'
 import { ENGINE, WARN as AMBER } from './palette.ts'
-import { agentFace, sectionHead } from './vector.ts'
+import { sectionHead } from './vector.ts'
 import type { SectionIcon } from './vector.ts'
 
 export type NativeAction =
@@ -179,29 +179,6 @@ const boxHint = (el: any, key: string, enter: string) => {
   return <Text key={key} dimColor wrap="truncate-end">Enter {enter} · a new line is typed as in the prompt box · paste as much text as you like</Text>
 }
 
-/** The agent picker on the desktop: one column per agent, its robot (ringed in its colour when picked) over a button with its
- *  name. The robot is a picture, so the button under it is what is pressed. */
-function picker(el: any, ready: StageAgent[], missing: StageAgent[], picked: string, act: (a: NativeAction) => void) {
-  const { Box, Text, Button, Svg } = el
-  const cell = (a: StageAgent, installed: boolean) => {
-    const on = a.id === picked
-    const face = agentFace(a.color ?? ENGINE[a.id] ?? '#CDD6F4', on, installed)
-    return (
-      <Box key={`pickcol:${a.id}`} flexDirection="column" alignItems="center" rowGap={0}>
-        <Svg key={`face:${a.id}`} source={face.source} alt={`${a.name}${installed ? '' : ', not installed'}`} width={face.size} height={face.size} />
-        <Button key={`pick:${a.id}`} label={installed ? `${on ? '● ' : ''}${a.name}` : `${a.name}`} variant={on ? 'primary' : undefined}
-          onPress={() => act({ type: 'pickAgent', engine: on ? '' : a.id, pane: true })} />
-        {installed ? null : <Text dimColor>not installed</Text>}
-      </Box>
-    )
-  }
-  return (
-    <Box key="picker" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
-      {[...ready.map(a => cell(a, true)), ...missing.map(a => cell(a, false))]}
-    </Box>
-  )
-}
-
 /** Start a run in one click: every installed agent is a button, always visible. Clicking one opens
  *  its task box right below; clicking it again (or Cancel) closes it. Runs start in safe (ask) mode. */
 /** What the launcher starts a run with besides the agent, model and effort. `folder` is the session's own folder (the
@@ -256,7 +233,7 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           <Button key="close-launcher" label="✕ Close" onPress={() => opts.onClose?.()} />
         </Box>
       ) : null}
-      {!showPicker ? null : look.desktop && el.Svg ? picker(el, ready, missing, picked, act) : (
+      {!showPicker ? null : (
         row(el, 'agents', 'agent', [
         ...ready.map(a => (
           <Button key={`pick:${a.id}`} label={`${a.id === picked ? '● ' : '+ '}${a.name}`}

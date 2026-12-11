@@ -7,9 +7,9 @@ import { agentLaunchedBy, touchesBridge } from './guard.ts'
 import { boundTo, covers, decisionIn } from './decision.ts'
 import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
-import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, START_PANE, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
+import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { BUILD, stableCols, boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
+import { BUILD, stableCols, boardSig, clockWanted, endPadRows, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import { PANE_ID, PANE_TITLE } from './ui/panels.tsx'
 import type { BoardView, PaneName, PanelAction, View } from './ui/panels.tsx'
@@ -221,14 +221,9 @@ async function rememberSession($: any, e: any, next: any) {
 }
 
 
-/** Bring the Needs-you card into view wherever the panel is scrolled. */
-export async function revealInbox($: any): Promise<void> {
-  try {
-    await $.ui.scroll({ to: { key: 'inbox' }, in: PANE, block: 'start' })
-  } catch {
-    // the pane is not open: the band's "needs you" button opens it
-  }
-}
+/** The Needs-you card is the pane's first row. It used to be scrolled into view when an approval arrived; that scroll
+ *  won over the person's own (Claude Code answers a person's scroll with a mod's standing position), so the pane is left
+ *  where the person put it and the toast and the head's NEEDS YOU count say an approval is waiting. */
 
 const askedBefore = new Set<string>()
 
@@ -237,12 +232,12 @@ let polling = false
 // the widths the panes were last laid out at (see stableCols)
 let mainCols = 0
 let telemetryCols = 0
-let startCols = 0
 let pollStarted = 0
 let beat = 0
 let stopTimer: (() => void) | null = null
-// the pane jumps to the transcript's end once, after the person starts or picks a run, sends a message or presses ↓ Latest
-let wantEnd = false
+// ModStage never scrolls its own pane: Claude Code answers a person's scroll with the mod's own position while a mod's
+// scroll stands, and every scroll down was sent back up (Claude Code 2.1.345). Only the person scrolls.
+const wantEnd = false
 
 const isClaude = (id: string) => id.startsWith('claude:')
 /** Why a run may not work in this folder, or '' when it may: not an absolute path, the filesystem root, the home
@@ -365,11 +360,6 @@ function ensureTimer($: any): void {
   if (stopTimer) return
   stopTimer = $.clock.every(250, () => {
     beat += 1
-    if (wantEnd) {
-      wantEnd = false
-      trace.programmatic += 1
-      void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => {})   // the pane may be closed
-    }
     if (beat % 4 === 0) { trace.polls += 1; void poll($) }
     if (beat % 12 === 0) void readBoard($)
     if (beat % 240 === 0) void refreshAgents($)
@@ -414,7 +404,6 @@ async function poll($: any): Promise<void> {
     const fresh = waiting.filter(p => !askedBefore.has(p.id))
     for (const p of fresh) askedBefore.add(p.id)
     if (fresh.length) {
-      await revealInbox($)
       try { $.ui.toast(`${fresh[0]!.engine} needs you: ${fresh[0]!.title.slice(0, 90)}`) } catch { /* a toast must never stop the feed */ }
     }
     if (await read($, bridgeError)) await update($, bridgeError, () => '')
@@ -459,7 +448,6 @@ async function select($: any, id: string): Promise<void> {
   lastSeq = 0
   await update($, closing, () => '')
   await update($, shown, () => FIRST_PAGE)
-  wantEnd = true
   await update($, feed, () => [])
   lastPartial = ''
   await update($, partial, () => '')
@@ -577,19 +565,10 @@ async function performPressed($: any, a: AnyAction, slot: string): Promise<void>
   if (asked) await update($, answered, m => drop(m, asked.id) as any).catch(() => undefined)
 }
 
-// whether this session opened the desktop's Start tab (the terminal keeps the form in the main pane and never opens it)
-let startOpen = false
-async function closeStart($: any): Promise<void> {
-  if (!startOpen) return
-  startOpen = false
-  await $.ui.close({ id: START_PANE }).catch(() => undefined)
-}
-
 /** Resolves false when the action failed (its error is shown as a toast), anything else when it went through. */
 async function performAction($: any, a: AnyAction): Promise<boolean | void> {
   try {
     // only a move about the transcript itself jumps the pane to its end; a press near the top of the pane never does
-    if (jumpsToEnd(a.type)) wantEnd = true
     switch (a.type) {
       case 'select': return await select($, a.id)
       case 'send':
@@ -645,10 +624,6 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         await update($, launchModel, () => '')
         await update($, launchEffort, () => '')
         await update($, launchAgent, () => a.engine)
-        if (a.engine && a.pane) {
-          startOpen = true
-          await $.ui.open({ id: START_PANE, title: 'ModStage Start', focus: true })
-        } else if (!a.engine) await closeStart($)
         return
       case 'pickModel': {
         await update($, launchModel, () => a.model)
@@ -679,7 +654,6 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
           await trackClaude($, spawned.agentId, spawned.model ?? (a.model || null), { prompt: a.prompt, description })
           await update($, launchAgent, () => '')
           await update($, launchModel, () => '')
-          await closeStart($)
           await select($, `claude:${spawned.agentId}`)
           $.ui.toast(`Started a Claude subagent${spawned.model ? ` on ${spawned.model}` : ''}`)
           return
@@ -697,7 +671,6 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         await update($, launchEffort, () => '')
         await update($, launchAutonomy, () => 'ask') // every new run starts safe again
         setDraft(FOLDER_DRAFT, '') // and in the session's folder unless a folder is typed again
-        await closeStart($)
         await select($, started.id)
         $.ui.toast(`Started ${a.engine}${a.model ? ` on ${a.model}` : ''}${a.autonomy === 'auto' ? ' (auto)' : ''} · run ${started.id}`)
         return
@@ -1283,7 +1256,6 @@ export const register: Register = on => {
     }
     const openInbox = async () => {
       await open()
-      await revealInbox($)
     }
     const mine = (
       <Box flexDirection="row" columnGap={1} flexWrap={compact ? undefined : 'wrap'}>
@@ -1340,24 +1312,6 @@ export const register: Register = on => {
     return <Box flexDirection="column" rowGap={1}>{drawDebug(els, trace, { wantEnd }, act)}</Box>
   })
 
-  // the desktop's Start tab: the picked agent's form, at the top of a pane of its own
-  on('ui.render', { component: 'Pane', requestId: START_PANE }, async ($, e) => {
-    const els: any = $.ui.resolve(e)
-    const { Box } = els
-    const act = (a: AnyAction) => void perform($, a)
-    const plugged = (await read($, agents)) as StageAgent[]
-    const cols = startCols = stableCols(startCols, Number((e.props as any).bodyColumns))
-    const px = els.Svg && (e as any).surface !== 'terminal' ? widthFor(cols > 2 ? cols - 2 : undefined) : undefined
-    const look = { desktop: !!px, px: px ?? 0 }
-    return (
-      <Box flexDirection="column" rowGap={1}>
-        {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel),
-          e.surface !== 'mobile', act, await read($, launchEffort), (await read($, pressed)) as Record<string, 'busy' | 'done'>, look,
-          { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home), part: 'form' })}
-      </Box>
-    )
-  })
-
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     noteRender(trace, Date.now())
     await setup($)
@@ -1407,7 +1361,7 @@ export const register: Register = on => {
       <Box key="native-launch" flexDirection="column" rowGap={1}>
         {drawLauncher(els, [CLAUDE_AGENT, ...plugged.filter((a: StageAgent) => a.id !== 'claude')], await read($, launchAgent), await read($, launchModel), canType, act, await read($, launchEffort), pressedNow, look,
           { autonomy: (await read($, launchAutonomy)) as 'ask' | 'auto', folder: shortPathOf(String((await $.session.cwd().catch(() => '')) ?? ''), env.home),
-            onClose: () => act({ type: 'toggleBlock', block: 'launcher' }), ...(look.desktop ? { part: 'picker' as const } : {}) })}
+            onClose: () => act({ type: 'toggleBlock', block: 'launcher' }) })}
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null

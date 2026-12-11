@@ -114,14 +114,6 @@ for (const surface of ['desktop', 'terminal'] as const) {
 // ---- A: the Needs-you card is reachable wherever the panel is scrolled ----
 import { ask, fakeBridge, runWith, userSays } from './fake-bridge.ts'
 import type { Bridge } from './fake-bridge.ts'
-import { revealInbox } from '../hooks/register.tsx'
-
-test('revealInbox scrolls the pane to the Needs-you card, and a closed pane is not an error', async () => {
-  const asked: any[] = []
-  await revealInbox({ ui: { scroll: async (a: any) => { asked.push(a); return {} } } })
-  expect(asked).toEqual([{ to: { key: 'inbox' }, in: 'modstage', block: 'start' }])
-  await revealInbox({ ui: { scroll: async () => { throw new Error('no pane') } } })
-})
 
 for (const surface of ['desktop', 'terminal'] as const) {
   test(`a new approval is announced and the band's "needs you" opens the pane at the card (${surface})`, async ($, on) => {
@@ -132,7 +124,7 @@ for (const surface of ['desktop', 'terminal'] as const) {
       opened += 1
       return { value: { isPlaced: true } }
     })
-    // deciding one approval refreshes the panel; the other is new to it: revealInbox runs and it is announced
+    // deciding one approval refreshes the panel; the other is new to it: it is announced
     await userSays($, 'deny the curl') // stage_decide needs the user to have spoken
     await $.tool.call({ tool: 'mcp__modstage__stage_decide', run_id: 'r1', approval_id: 'a1', choice: 'deny' } as any)
     expect((b.toasts ?? []).some(t => t.includes('codex needs you') && t.includes('pip install x'))).toBe(true)
