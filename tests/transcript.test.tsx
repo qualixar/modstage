@@ -50,3 +50,26 @@ for (const surface of ['desktop', 'terminal'] as const) {
   })
 }
 
+
+// Claude Code 2.1.345's plugin panel sends the pane back to the top while the person scrolls or types (ModStage 0.0.20
+// does it too). On the desktop everything a person uses sits at the top, where that jump lands: the message box right
+// under the run tabs, then the log newest first, so reading the latest and typing never need a scroll.
+test('on the desktop the message box comes before the log, and the log is newest first', async ($, on) => {
+  const b: Bridge = { runs: { r1: run }, decided: [], session: 'sess-A' }
+  fakeBridge(on, b)
+  on('ui.open', () => ({ value: undefined }))
+  await $.tool.call({ tool: 'mcp__modstage__stage_start', engine: 'codex', prompt: 'x' } as any)
+  const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage',
+    props: {} as any, viewport: { columns: 120, rows: 30 } })
+  const all = (await ui.findAll({})) as any[]
+  const at = (f: (x: any) => boolean) => all.findIndex(f)
+  const leaf = (x: any, re: RegExp) => x.type === 'Text' && re.test(String(x.text ?? '')) && !all.some(y => y !== x && y.type === 'Text' && re.test(String(y.text ?? '')) && String(y.text).length < String(x.text).length)
+  const box = at(x => x.key === 'say:r1' || x.props?.key === 'say:r1')
+  const newest = at(x => leaf(x, /thought 149\b/))
+  const older = at(x => leaf(x, /thought 100\b/))
+  expect(box).toBeGreaterThan(-1)
+  expect(newest).toBeGreaterThan(-1)
+  expect(box).toBeLessThan(newest)
+  expect(newest).toBeLessThan(older)
+  await ui.unmount()
+})

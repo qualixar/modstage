@@ -26,6 +26,8 @@ export type TranscriptView = {
   shown: number
   colour: string
   spin: string
+  /** newest row first, the live line on top (the desktop: Claude Code sends the pane back to its top) */
+  newestFirst?: boolean
 }
 
 const elapsed = (s: number) => (s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`)
@@ -125,18 +127,21 @@ export function drawTranscript(el: any, t: TranscriptView, act: (a: TranscriptAc
   const running = t.run.status === 'running' || t.run.status === 'starting'
   const word = `${t.run.activity.charAt(0).toUpperCase()}${t.run.activity.slice(1)}…`.slice(0, 80)
   const live = t.partial.trim()
+  const earlier = from > 0 ? (
+    <Box key="earlier" flexDirection="row">
+      <Button key="earlier-btn" label={`${t.newestFirst ? '↓' : '↑'} ${from} earlier event${from === 1 ? '' : 's'}`} plain onPress={() => act({ type: 'earlier' })} />
+    </Box>
+  ) : null
+  const now = [
+    running && live ? <Text key="live" wrap="wrap"><Text color={ACCENT}>{t.spin} </Text><Text color="#CDD6F4">{live}</Text></Text> : null,
+    running && !live ? (
+      <Text key="working"><Text color={ACCENT}>{t.spin} </Text><Text dimColor>{word}  {elapsed(t.run.elapsed_s)}</Text></Text>
+    ) : null,
+  ]
+  const drawn = rows.map(ev => row(el, ev, t, act))
   return (
     <Box key="transcript" flexDirection="column" paddingX={1}>
-      {from > 0 ? (
-        <Box key="earlier" flexDirection="row">
-          <Button key="earlier-btn" label={`↑ ${from} earlier event${from === 1 ? '' : 's'}`} plain onPress={() => act({ type: 'earlier' })} />
-        </Box>
-      ) : null}
-      {rows.map(ev => row(el, ev, t, act))}
-      {running && live ? <Text key="live" wrap="wrap"><Text color={ACCENT}>{t.spin} </Text><Text color="#CDD6F4">{live}</Text></Text> : null}
-      {running && !live ? (
-        <Text key="working"><Text color={ACCENT}>{t.spin} </Text><Text dimColor>{word}  {elapsed(t.run.elapsed_s)}</Text></Text>
-      ) : null}
+      {t.newestFirst ? [...now, ...drawn.reverse(), earlier] : [earlier, ...drawn, ...now]}
     </Box>
   )
 }

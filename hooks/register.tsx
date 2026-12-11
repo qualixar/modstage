@@ -1387,7 +1387,7 @@ export const register: Register = on => {
     const filterEl = run && streamOn ? drawFilter(els, v, events.length, visible.length, canType, act) : null
     const transcript = run && streamOn ? drawTranscript(els, {
       run: run as any, feed: visible, partial: narrowed ? '' : props.partial, open: new Set((await read($, openRows)) as string[]),
-      shown: (await read($, shown)) as number, colour, spin: '✻',
+      shown: (await read($, shown)) as number, colour, spin: '✻', newestFirst: look.desktop,
     }, act) : null
     return (
       <Box flexDirection="column" rowGap={1}>
@@ -1397,9 +1397,10 @@ export const register: Register = on => {
         {launcherEl}
         {clientFault ? <Text dimColor wrap="truncate-end">animated view off ({clientFault}); drawing from the plugin instead</Text> : null}
         {drawTabs(els, props, n, act)}
+        {look.desktop ? bottom : null}
         {filterEl}
         {transcript}
-        {bottom}
+        {look.desktop ? null : bottom}
         <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT) · {BUILD}</Text>
         <Box key="end-pad" height={Math.max(endPadRows({ sections: 0, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') }), look.desktop ? screenRows : 0)} />
       </Box>
