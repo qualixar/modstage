@@ -66,3 +66,11 @@ export function noteScroll(t: Trace, e: { origin?: { kind?: string }; offset?: n
   t.byOrigin = { ...t.byOrigin, [kind]: (t.byOrigin[kind] ?? 0) + 1 }
   t.lastScrolls = [...t.lastScrolls, `${kind} @${e.offset ?? '?'} body ${e.bodyRows ?? '?'} content ${e.contentRows ?? '?'}`].slice(-6)
 }
+
+/** Blank rows at the very end of the pane. The desktop host works out how far the pane may scroll from its own count of
+ *  rows, and a pane full of pictures, wrapped button rows and text boxes is taller on screen than that count: in a recording
+ *  the pane stopped scrolling with the launcher's task box and Start button still below the edge. The more is open, the
+ *  larger the gap between the count and the screen, so the room grows with what is open. */
+export function endPadRows(open: { sections: number; launcher: boolean; stream: boolean }): number {
+  return Math.min(60, 10 + 6 * open.sections + (open.launcher ? 8 : 0) + (open.stream ? 4 : 0))
+}

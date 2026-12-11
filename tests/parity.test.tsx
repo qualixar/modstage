@@ -5,7 +5,7 @@ import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.t
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { DEFAULT_VIEW, drawTelemetry, filterEvents, shown, toggleBlock } from '../hooks/ui/panels.tsx'
-import { boardSig, clockWanted, LIVE_WITHIN_S, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
+import { boardSig, clockWanted, endPadRows, LIVE_WITHIN_S, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { followsLatest } from '../hooks/ui/transcript.tsx'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
@@ -533,6 +533,30 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await ui.find({ text: /scroll events \d+/ })).toBeTruthy()
     await ui.press({ key: 'close-debug' })
     expect(await ui.find({ key: 'debug' })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+test('the room left at the end of the pane grows with what is open, and has a ceiling', () => {
+  expect(endPadRows({ sections: 0, launcher: false, stream: false })).toBe(10)
+  expect(endPadRows({ sections: 0, launcher: true, stream: true })).toBe(22)
+  expect(endPadRows({ sections: 3, launcher: true, stream: true })).toBe(40)
+  expect(endPadRows({ sections: 30, launcher: true, stream: true })).toBe(60)
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the pane ends with room to scroll past its last row, more when more is open (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    await seed($, on)
+    const ui: any = await pane($, surface, 100)
+    const rows = async () => Number((await ui.find({ key: 'end-pad' }))?.props?.height)
+    const closed = await rows()
+    await ui.press({ key: 'blk:telemetry' })
+    await ui.press({ key: 'blk:board' })
+    expect(await rows()).toBe(closed + 12)
+    await ui.press({ key: 'blk:launcher' })   // hiding the launcher takes its share away
+    expect(await rows()).toBe(closed + 12 - 8)
     await ui.unmount()
   })
 }

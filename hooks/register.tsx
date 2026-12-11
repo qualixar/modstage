@@ -9,7 +9,7 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { boardSig, clockWanted, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from './ui/calm.ts'
+import { boardSig, clockWanted, endPadRows, newTrace, noteRender, noteScroll, releasesPane, runsSig, scrollDecision, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
@@ -1395,6 +1395,7 @@ export const register: Register = on => {
         {transcript}
         {bottom}
         <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT)</Text>
+        <Box key="end-pad" height={endPadRows({ sections: v.open.length, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') })} />
       </Box>
     )
   })
