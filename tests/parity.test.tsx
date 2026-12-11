@@ -4,7 +4,7 @@ import type { Bridge } from './fake-bridge.ts'
 import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.ts'
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
-import { DEFAULT_VIEW, drawTelemetry, filterEvents, PANE_ID, shown, toggleBlock } from '../hooks/ui/panels.tsx'
+import { DEFAULT_VIEW, drawTelemetry, filterEvents, liveBoardAgents, PANE_ID, shown, toggleBlock } from '../hooks/ui/panels.tsx'
 import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
@@ -522,6 +522,63 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the Debug pane counts the presses that reached the plugin and says which was the last (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    await seed($, on)
+    const ui: any = await pane($, surface, 100)
+    await ui.press({ key: 'pane:debug' })
+    const dbg = await side($, surface, 'debug')
+    expect(await dbg.find({ text: /presses 1 · last openPane/ })).toBeTruthy()
+    await ui.press({ key: 'pick:codex' })
+    await dbg.unmount()
+    const again = await side($, surface, 'debug')
+    expect(await again.find({ text: /presses 2 · last pickAgent/ })).toBeTruthy()
+    await again.unmount()
+    await ui.unmount()
+  })
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the Board lists agents that are alive; rows of Claude sessions long gone are folded into one line (${surface})`, async ($, on) => {
+    const now = Date.now() / 1000
+    const row = (run_id: string, o: Record<string, unknown>) => ({ run_id, engine: 'codex', state: 'working', heartbeat: now - 10, joined: now - 100, via: 'bridge', label: '', doing: '', session: 'another session', ...o })
+    const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS, boardAgents: [
+      row('cx-live', {}),                                                                                  // working now
+      row('claude-aaaaaaaaaaaaaaaa', { engine: 'claude', via: 'claude', heartbeat: now - 2 * 3600 }),      // an orchestrator seen two hours ago
+      row('claude-bbbbbbbbbbbbbbbb', { engine: 'claude', via: 'claude', heartbeat: now - 5 * 86400 }),     // and one from five days ago
+      row('claude-cccccccccccccccc', { engine: 'claude', via: 'claude', session: 'this session' }),        // this very session: kept
+    ] }
+    fakeBridge(on, b)
+    on('ui.open', () => ({ value: undefined }))
+    await withPoll($)
+    const ui: any = await pane($, surface, 80)
+    await ui.press({ key: 'pane:board' })
+    const brd = await side($, surface, 'board')
+    expect(await brd.find({ text: /cx-live/ })).toBeTruthy()
+    expect(await brd.find({ text: /claude-cccccccccccccccc/ })).toBeTruthy()
+    expect(await brd.find({ text: /claude-aaaaaaaaaaaaaaaa/ })).toBeUndefined()
+    expect(await brd.find({ text: /claude-bbbbbbbbbbbbbbbb/ })).toBeUndefined()
+    expect(await brd.find({ text: /2 Claude sessions not seen for a while are hidden/ })).toBeTruthy()
+    await brd.unmount()
+    await ui.unmount()
+  })
+}
+
+test('liveBoardAgents keeps everything but orchestrator rows of other Claude sessions that went quiet', () => {
+  const now = 1_000_000
+  const rows = [
+    { run_id: 'a', via: 'claude', session: 'another session', heartbeat: now - 601 },
+    { run_id: 'b', via: 'claude', session: 'another session', heartbeat: now - 599 },
+    { run_id: 'c', via: 'bridge', session: 'another session', heartbeat: now - 86400, state: 'working' },
+    { run_id: 'd', via: 'claude', session: 'this session', heartbeat: now - 86400 },
+  ]
+  const r = liveBoardAgents(rows, now)
+  expect(r.shown.map(x => x.run_id)).toEqual(['b', 'c', 'd'])
+  expect(r.hidden).toBe(1)
+})
 
 test('the room left at the end of the pane grows with what is open, and has a ceiling', () => {
   expect(endPadRows({ sections: 0, launcher: false, stream: false })).toBe(10)

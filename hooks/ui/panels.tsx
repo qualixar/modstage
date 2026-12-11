@@ -54,6 +54,17 @@ export function elsewhereOf(agents: Array<Record<string, any>> | undefined, nowS
   return { count: others.length, done: others.filter(a => String(a.state) === 'done').length }
 }
 
+/** A Claude session that has not touched the board for this long is not working here any more. Its row stays in board.db
+ *  for good (rows are never deleted), so the Board hid nothing and showed "working" for sessions that ended days ago. */
+export const CLAUDE_QUIET_S = 600
+/** The board's agents without the rows of other Claude sessions that went quiet; `hidden` says how many were left out.
+ *  Agents the bridge runs are kept whatever their heartbeat: their state is what matters, not when the board was read. */
+export function liveBoardAgents<T extends Record<string, any>>(agents: T[] | undefined, nowS = Date.now() / 1000): { shown: T[]; hidden: number } {
+  const all = agents ?? []
+  const shown = all.filter(a => !(a.via === 'claude' && a.session === 'another session' && nowS - Number(a.heartbeat ?? 0) > CLAUDE_QUIET_S))
+  return { shown, hidden: all.length - shown.length }
+}
+
 export const BOARD_DRAFT = 'board-post'
 export const SEARCH_DRAFT = 'stream-search'
 
@@ -171,6 +182,7 @@ export function drawBoard(el: any, b: BoardView | null, runs: RunSummary[], to: 
   // agent-written text: control characters out (no terminal escapes), one line, clipped
   const one = (s: unknown, n = 120) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').slice(0, n)
   const claims = (b?.claims ?? []).filter(c => !c.expired)
+  const live = liveBoardAgents(b?.agents)
   const targets = runs.filter(r => r.status !== 'done' && r.status !== 'error')
   const post = (text: string) => {
     const t = text.trim()
@@ -185,9 +197,10 @@ export function drawBoard(el: any, b: BoardView | null, runs: RunSummary[], to: 
       {!b ? <Text dimColor>Reading the board…</Text> : b.error ? <Text color={BAD} wrap="wrap">Could not read the board: {one(b.error, 200)}</Text> : (
         <Box flexDirection="column">
           <Text dimColor>agents</Text>
-          {(b.agents ?? []).length === 0 ? <Text dimColor>  none on this board</Text> : (b.agents ?? []).slice(0, 12).map(a => (
+          {live.shown.length === 0 ? <Text dimColor>  none on this board</Text> : live.shown.slice(0, 12).map(a => (
             <Text key={`ba:${a.run_id}`} wrap="truncate-end">  <Text color={ENGINE[a.engine] ?? '#CDD6F4'}>{one(a.engine, 20)}</Text><Text dimColor> {one(a.run_id, 24)} · {one(a.state, 16)}</Text>{a.doing ? <Text> · {one(a.doing, 100)}</Text> : null}</Text>
           ))}
+          {live.hidden ? <Text dimColor>  {live.hidden} Claude session{live.hidden === 1 ? '' : 's'} not seen for a while {live.hidden === 1 ? 'is' : 'are'} hidden</Text> : null}
           <Text dimColor>claims</Text>
           {claims.length === 0 ? <Text dimColor>  none</Text> : claims.slice(0, 12).map((c, i) => (
             <Text key={`bc:${i}`} wrap="truncate-middle">  {one(c.path, 160)} <Text dimColor>({one(c.mode, 12)}) held by {one(c.holder_name, 40)}</Text></Text>
@@ -264,7 +277,7 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
 
 /** The Debug section: draw and poll counters, to see what the pane is doing while it is scrolled. Draw it, scroll, and
  *  watch "draws": it must not climb with the scrolling. */
-export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; programmatic: number; boardReads: number; polls: number },
+export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[]; programmatic: number; boardReads: number; polls: number; presses: number; lastPress: string },
                           state: { wantEnd: boolean }, act: (a: PanelAction) => void) {
   const { Box, Text, Button } = el
   return (
@@ -275,6 +288,7 @@ export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[];
       </Box>
       <Text wrap="wrap">draws {t.renders} · last gaps ms {t.renderGapsMs.join(' ') || '–'}</Text>
       <Text wrap="wrap">jumps to the end asked for {t.programmatic} · one pending {String(state.wantEnd)} · polls {t.polls} · board reads {t.boardReads}</Text>
+      <Text wrap="wrap">presses {t.presses} · last {t.lastPress}</Text>
       <Text dimColor wrap="wrap">build {BUILD} · the pane does not listen to your scrolling; while you scroll, "draws" should stay put.</Text>
     </Box>
   )

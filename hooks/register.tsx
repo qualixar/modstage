@@ -538,6 +538,8 @@ async function readBoard($: any): Promise<void> {
 
 
 async function perform($: any, a: AnyAction): Promise<void> {
+  trace.presses += 1
+  trace.lastPress = a.type
   const slot = pressKey(a as any)
   if (!slot) { await performAction($, a); return }
   // synchronously, before any await: Enter pressed twice quickly (it never goes through a button) must run the action once
