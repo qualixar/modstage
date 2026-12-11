@@ -9,7 +9,7 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, filterEvents, shown as blockShown } from './ui/panels.tsx'
+import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
 import { widthFor } from './ui/head.ts'
@@ -349,6 +349,7 @@ function watchClaudeAgents(on: Parameters<Register>[0]): void {
 }
 
 
+
 function ensureTimer($: any): void {
   if (stopTimer) return
   stopTimer = $.clock.every(250, () => {
@@ -396,6 +397,8 @@ async function poll($: any): Promise<void> {
       try { $.ui.toast(`${fresh[0]!.engine} needs you: ${fresh[0]!.title.slice(0, 90)}`) } catch { /* a toast must never stop the feed */ }
     }
     await update($, bridgeError, () => '')
+    // an empty agent list (the bridge was not up yet at start) is asked for again now, not a minute from now
+    if (!((await read($, agents)) as StageAgent[]).length) void refreshAgents($)
     let id = await read($, selected)
     const known = list.some(r => r.id === id) || (await read($, claudeRuns)).some((r: RunSummary) => `claude:${r.id}` === id)
     if (!known && !list.length && id && !isClaude(id)) {
@@ -474,7 +477,9 @@ async function restartBridge($: any, confirmed: boolean): Promise<boolean | void
 let boardReading = false
 
 async function readBoard($: any): Promise<void> {
-  if (boardReading || !blockShown((await read($, view)) as View, 'board')) return
+  const open = (await read($, view)) as View
+  // telemetry names the board's agents it does not count, so it reads the board too
+  if (boardReading || !(blockShown(open, 'board') || blockShown(open, 'telemetry'))) return
   boardReading = true
   try {
     const cwd = await $.session.cwd()
@@ -548,12 +553,17 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         return
       case 'restartBridge': return await restartBridge($, a.confirmed)
       case 'cancelRestart': await update($, view, v => ({ ...v, confirmRestart: false })); return
-      case 'toggleBlock':
-        await update($, view, v => (a.block === 'telemetry' || a.block === 'board')
-          ? { ...v, open: v.open.includes(a.block) ? v.open.filter(b => b !== a.block) : [...v.open, a.block] }
-          : { ...v, hide: v.hide.includes(a.block) ? v.hide.filter(b => b !== a.block) : [...v.hide, a.block] })
-        if (a.block === 'board') await readBoard($)
+      case 'toggleBlock': {
+        const got = toggleBlock((await read($, view)) as View, a.block)
+        await update($, view, () => got.view)
+        if (got.releasePane) {
+          // the section sits above the transcript: reading it must never be undone by new output pulling the pane to its end
+          wantEnd = false
+          await update($, following, () => false)
+        }
+        if (a.block === 'board' || a.block === 'telemetry') await readBoard($)
         return
+      }
       case 'filter': await update($, view, v => ({ ...v, filter: a.kind })); return
       case 'search': await update($, view, v => ({ ...v, search: a.text.trim().slice(0, 200) })); return
       case 'boardTo': await update($, view, v => ({ ...v, boardTo: a.to })); return
@@ -1286,10 +1296,13 @@ export const register: Register = on => {
       </Box>
     ) : null
     const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
-    const telemetryEl = blockShown(v, 'telemetry') ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120) : null
+    const boardNow = (await read($, board)) as BoardView | null
+    const peer = ((await read($, sessionKey)) as { peer: string }).peer
+    const telemetryEl = blockShown(v, 'telemetry')
+      ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow, allRuns.map(r => r.id), peer)) : null
     // the board is the session folder's: only runs working there can be messaged on it (the bridge refuses the others)
     const here = String((await $.session.cwd().catch(() => '')) ?? '').replace(/\/+$/, '')
-    const boardEl = blockShown(v, 'board') ? drawBoard(els, (await read($, board)) as BoardView | null,
+    const boardEl = blockShown(v, 'board') ? drawBoard(els, boardNow,
       bridgeRuns.filter(r => String(r.cwd ?? '').replace(/\/+$/, '') === here), v.boardTo, canType, act) : null
     const bottom = run ? drawComposer(els, run, canType, act, pressedNow, look, (await read($, closing)) as string) : null
     // Desktop: the head is one vector picture sized to the pane, drawn right here (it animates by itself, so it needs no

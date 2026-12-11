@@ -209,7 +209,7 @@ function drawTiles(el: any, p: StageProps) {
     <Box key="tiles" flexDirection="row" columnGap={1}>
       {cell('t-work', 'WORKING', String(t.working), STATUS.running!, t.working > 0)}
       {cell('t-wait', 'NEEDS YOU', String(t.waiting), '#F5B93A', t.waiting > 0)}
-      {cell('t-done', 'FINISHED', String(t.finished), '#5FD38D', t.finished > 0)}
+      {cell('t-done', 'FINISHED', String(t.finished + t.failed), '#5FD38D', t.finished + t.failed > 0)}
       {cell('t-cost', 'SPEND', t.priced ? `$${t.usd < 100 ? t.usd.toFixed(2) : Math.round(t.usd)}` : '–', '#CDD6F4', t.priced)}
     </Box>
   )

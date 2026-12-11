@@ -30,14 +30,15 @@ export function autonomyLabel(r: RunView): { text: string; warn: boolean } {
 
 /** The totals the stat tiles show. */
 export function totals(runs: RunView[]) {
-  let working = 0, waiting = 0, finished = 0, usd = 0, priced = false
+  let working = 0, waiting = 0, finished = 0, failed = 0, usd = 0, priced = false
   for (const r of runs) {
     if (r.status === 'running' || r.status === 'starting') working++
     else if (r.status === 'idle' || r.status === 'done') finished++
+    else if (r.status === 'error' || r.status === 'interrupted') failed++   // ended without finishing: counted, never lost
     waiting += r.pending?.length ?? 0
     if (r.usage.cost_usd != null) { usd += r.usage.cost_usd; priced = true }
   }
-  return { working, waiting, finished, usd, priced }
+  return { working, waiting, finished, failed, usd, priced }
 }
 
 /** Share of input tokens served from the prompt cache, 0-100 with one decimal, or null with no input. Input is inclusive

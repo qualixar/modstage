@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 import { fakeBridge } from './fake-bridge.ts'
 import type { Bridge } from './fake-bridge.ts'
-import { autonomyLabel, cacheHit, telemetry } from '../hooks/ui/format.ts'
+import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.ts'
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
-import { filterEvents } from '../hooks/ui/panels.tsx'
+import { DEFAULT_VIEW, filterEvents, toggleBlock } from '../hooks/ui/panels.tsx'
 import { drawHead } from '../hooks/ui/stage.tsx'
 
 // Claude Code parity with the Antigravity panel (8 Dec 2026): sign-in status, Ask/Auto and folder in the launcher,
@@ -301,3 +301,51 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+// ---- 11 Dec 2026: telemetry that says why it is empty, counters that count every run, launcher and scroll ----
+
+test('totals: a run that errored or was interrupted is counted, not lost between the tiles', () => {
+  const t = totals([run('a', { status: 'running' }), run('b', { status: 'idle' }), run('c', { status: 'done' }),
+    run('d', { status: 'error' }), run('e', { status: 'interrupted' })] as any)
+  expect(t.working).toBe(1)
+  expect(t.finished).toBe(2)
+  expect(t.failed).toBe(2)
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`telemetry with no runs of this session names the board agents it does not count (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    on('ui.open', () => ({ value: undefined }))
+    await withPoll($)
+    const ui: any = await pane($, surface, 80)
+    await ui.press({ key: 'blk:telemetry' })
+    // the board (read-only, folder wide) lists one agent; this session owns no run, so nothing to count: say so
+    expect(await ui.find({ text: /1 agent on this folder's board is not counted here/ })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`the launcher fills in on the next poll when the first agent list came back empty (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: [] }
+    fakeBridge(on, b)
+    await seed($, on)   // the bridge's first answer to GET /agents is an empty list
+    const ui: any = await pane($, surface, 80)
+    expect(await ui.find({ key: 'pick:codex' })).toBeUndefined()   // only Claude itself is on offer
+    b.agents = AGENTS
+    await b.clock.advance(1500)   // a few polls, far less than the minute between ordinary refreshes
+    expect(await ui.find({ key: 'pick:codex' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+}
+
+test('opening Telemetry or Board releases the pane from following the transcript; the other blocks do not', () => {
+  const t = toggleBlock(DEFAULT_VIEW, 'telemetry')
+  expect(t.view.open).toEqual(['telemetry'])
+  expect(t.releasePane).toBe(true)   // new output must not drag the pane away from the section being read
+  expect(toggleBlock(t.view, 'telemetry').view.open).toEqual([])
+  expect(toggleBlock(DEFAULT_VIEW, 'board').releasePane).toBe(true)
+  const h = toggleBlock(DEFAULT_VIEW, 'launcher')
+  expect(h.view.hide).toEqual(['launcher'])
+  expect(h.releasePane).toBe(false)
+})

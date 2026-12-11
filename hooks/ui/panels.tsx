@@ -33,6 +33,14 @@ export type BoardView = {
   error?: string
 }
 
+/** Board agents this session did not start: the board is the folder's, telemetry is the session's own runs. */
+export type ElsewhereAgents = { count: number; done: number }
+export function elsewhereOf(b: BoardView | null, ownRunIds: string[], ownPeer: string): ElsewhereAgents {
+  const own = new Set(ownRunIds.map(id => id.replace(/^claude:/, '')))
+  const others = (b?.agents ?? []).filter(a => a.run_id !== ownPeer && !own.has(String(a.run_id)))
+  return { count: others.length, done: others.filter(a => String(a.state) === 'done').length }
+}
+
 export const BOARD_DRAFT = 'board-post'
 export const SEARCH_DRAFT = 'stream-search'
 
@@ -40,6 +48,14 @@ const LINE = '#45475A'
 const ACCENT = '#D97757'
 const OK = '#5FD38D'
 const BAD = '#F7768E'
+
+/** Flip one block. Opening or closing Telemetry or Board releases the pane: it is no longer following the transcript's end. */
+export function toggleBlock(v: View, block: Block): { view: View; releasePane: boolean } {
+  if (block === 'telemetry' || block === 'board') {
+    return { view: { ...v, open: v.open.includes(block) ? v.open.filter(b => b !== block) : [...v.open, block] }, releasePane: true }
+  }
+  return { view: { ...v, hide: v.hide.includes(block) ? v.hide.filter(b => b !== block) : [...v.hide, block] }, releasePane: false }
+}
 
 export const shown = (v: View, b: Block): boolean => (b === 'telemetry' || b === 'board') ? v.open.includes(b) : !v.hide.includes(b)
 
@@ -77,7 +93,7 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
 }
 
 /** Telemetry for this session's runs: totals, cache hit, peak context, spend, then one row per agent and model. */
-export function drawTelemetry(el: any, runs: RunView[], columns = 120) {
+export function drawTelemetry(el: any, runs: RunView[], columns = 120, elsewhere: ElsewhereAgents = { count: 0, done: 0 }) {
   const nameW = Math.max(14, Math.min(34, columns - 56))
   const { Box, Text } = el
   const t = telemetry(runs)
@@ -85,7 +101,13 @@ export function drawTelemetry(el: any, runs: RunView[], columns = 120) {
   return (
     <Box key="telemetry" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
       <Text wrap="truncate-end"><Text color={ACCENT} bold>Telemetry</Text><Text dimColor>  ·  this session's runs, Claude subagents included</Text></Text>
-      {t.runs === 0 ? <Text dimColor>No runs yet: nothing to count.</Text> : (
+      {elsewhere.count > 0 ? (
+        <Text key="tm-elsewhere" color={WARN} wrap="wrap">
+          {elsewhere.count} agent{elsewhere.count === 1 ? '' : 's'} on this folder's board {elsewhere.count === 1 ? 'is' : 'are'} not counted here
+          {elsewhere.done ? ` (${elsewhere.done} done)` : ''}: {elsewhere.count === 1 ? 'it was' : 'they were'} started by another session or by Antigravity, and a session only sees its own runs. Open Board to see them.
+        </Text>
+      ) : null}
+      {t.runs === 0 ? <Text dimColor>No runs of this session yet: nothing to count.</Text> : (
         <Box flexDirection="column">
           <Text wrap="truncate-end">
             <Text dimColor>tokens </Text><Text>in {kTok(t.input)} · out {kTok(t.output)}{t.reasoning ? ` (${kTok(t.reasoning)} thinking)` : ''}</Text>

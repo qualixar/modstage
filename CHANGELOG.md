@@ -4,6 +4,14 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 
 ## Unreleased
 
+### Fixed
+
+- **Telemetry that says why it is empty (Claude Code panel).** A session only ever sees runs it started, while the Board lists every agent in the folder, so Telemetry could read "0 runs" next to a busy Board. Telemetry now names the Board agents it does not count (started by another session or by Antigravity) and points to Board; it reads the board for that. Ownership is unchanged.
+- **Counters:** runs that ended in an error or were interrupted are counted in FINISHED (the alt text adds "(N failed)"), instead of appearing in no tile.
+- **Launcher:** an empty agent list at start is asked for again on the next poll, not a minute later.
+- **Scrolling (Claude Code panel):** opening Telemetry or Board stops the pane following the transcript's end, so new output no longer pulls it away.
+- **Scrolling (Antigravity panel):** `overflow-x: hidden` on both `html` and `body` made two nested scroll containers; only `html` scrolls now.
+
 ### Added
 
 - **Additive Antigravity plugin rule (`antigravity/rules/AGENTS.md`):** Instructs Antigravity to route external CLI agents (`claude`, `codex`, `grok`, `muse`, `qoder`, `hermes`, `opencode`, `kimi`, `qwen`) through `modstage_modstage` (`stage_start`) instead of hidden background shell runs; copied into `$dest/rules/` by `antigravity/bin/install-antigravity-plugin` without touching users' existing `GEMINI.md` or workspace `AGENTS.md`.

@@ -76,8 +76,11 @@
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--tx) 20%, transparent); border: 2px solid transparent; background-clip: padding-box; border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
+/* one scroller only: overflow-x:hidden on both html and body makes each a scroll container (nested, stuck wheel) */
+html { overflow-x: hidden; }
+body { overflow-x: clip; }
 html, body {
-  margin: 0; padding: 0; height: auto; min-height: 100%; overflow-x: hidden;
+  margin: 0; padding: 0; height: auto; min-height: 100%;
   background: var(--bg); color: var(--tx); font-family: var(--font); font-size: 13px;
   line-height: 1.45; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
 }

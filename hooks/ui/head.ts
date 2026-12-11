@@ -76,7 +76,7 @@ function tiles(p: StageProps, W: number): Part {
   const cells: Array<{ label: string; value: string; colour: string; live: boolean; muted: boolean; sub?: string }> = [
     { label: 'WORKING', value: String(t.working), colour: STATUS.running!, live: t.working > 0, muted: t.working === 0 },
     { label: 'NEEDS YOU', value: String(t.waiting), colour: WARN, live: t.waiting > 0, muted: t.waiting === 0 },
-    { label: 'FINISHED', value: String(t.finished), colour: OK, live: false, muted: t.finished === 0 },
+    { label: 'FINISHED', value: String(t.finished + t.failed), colour: OK, live: false, muted: t.finished + t.failed === 0 },
     { label: 'SPEND', value: t.priced ? `$${t.usd < 100 ? t.usd.toFixed(2) : Math.round(t.usd)}` : '–', colour: '#8A8FA3', live: false, muted: !t.priced, sub: 'API price' },
   ]
   const perRow = W >= 480 ? 4 : 2
@@ -246,7 +246,7 @@ export function headParts(p: StageProps, W: number): HeadLayout {
   out.push(part('hd-top', header(p, W), W, `ModStage: ${p.runs.length} run${p.runs.length === 1 ? '' : 's'}`))
   const note = notice(p, W)
   if (note) out.push(part('hd-note', note, W, `Bridge problem: ${p.problem}`))
-  if (!p.hideTiles) out.push(part('hd-tiles', tiles(p, W), W, `${t.working} working, ${t.waiting} waiting on you, ${t.finished} finished`))
+  if (!p.hideTiles) out.push(part('hd-tiles', tiles(p, W), W, `${t.working} working, ${t.waiting} waiting on you, ${t.finished + t.failed} finished${t.failed ? ` (${t.failed} failed)` : ''}`))
   if (run) {
     const waiting = run.pending?.length ?? 0
     const compact = W < 360
