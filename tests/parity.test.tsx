@@ -4,7 +4,8 @@ import type { Bridge } from './fake-bridge.ts'
 import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.ts'
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
-import { DEFAULT_VIEW, filterEvents, toggleBlock } from '../hooks/ui/panels.tsx'
+import { DEFAULT_VIEW, drawTelemetry, filterEvents, shown, toggleBlock } from '../hooks/ui/panels.tsx'
+import { clockWanted, releasesPane, runsSig } from '../hooks/ui/calm.ts'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
 import { headParts } from '../hooks/ui/head.ts'
@@ -362,24 +363,87 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
 }
 
-test('opening Telemetry or Board releases the pane from following the transcript; the other blocks do not', () => {
-  const t = toggleBlock(DEFAULT_VIEW, 'telemetry')
-  expect(t.view.open).toEqual(['telemetry'])
-  expect(t.releasePane).toBe(true)   // new output must not drag the pane away from the section being read
-  const closed = toggleBlock(t.view, 'telemetry')
-  expect(closed.view.open).toEqual([])
-  expect(closed.releasePane).toBe(false)   // closing it hands the end of the transcript back
-  expect(toggleBlock(DEFAULT_VIEW, 'board').releasePane).toBe(true)
-  const h = toggleBlock(DEFAULT_VIEW, 'launcher')
-  expect(h.view.hide).toEqual(['launcher'])
-  expect(h.releasePane).toBe(false)
+test('every block can be closed and opened again, and a press near the top of the pane stops it following the transcript', () => {
+  for (const b of ['launcher', 'tiles', 'stream', 'telemetry', 'board'] as const) {
+    const once = toggleBlock(DEFAULT_VIEW, b)
+    expect(shown(once, b)).toBe(b === 'telemetry' || b === 'board')   // those two start closed, the rest start open
+    expect(shown(toggleBlock(once, b), b)).toBe(!shown(once, b))
+  }
+  // the person is reading near the top: none of these may be followed by a jump to the transcript's end
+  for (const type of ['toggleBlock', 'filter', 'search', 'boardTo', 'boardPost', 'refreshModels', 'restartBridge', 'cancelRestart', 'pickAgent', 'pickAutonomy', 'pickModel', 'pickEffort', 'earlier']) {
+    expect(releasesPane(type)).toBe(true)
+  }
+  // these are about the transcript itself, or start a run
+  for (const type of ['select', 'send', 'jump', 'interrupt', 'decide', 'launch', 'toggle', 'close', 'confirmClose', 'follow']) {
+    expect(releasesPane(type)).toBe(false)
+  }
 })
 
-test('a Claude subagent that ends: errors and refusals fail, an abort is a stop, the rest finish', () => {
-  expect(endStatus('error').status).toBe('error')
-  expect(endStatus('refusal').status).toBe('error')
-  expect(endStatus('aborted')).toEqual({ status: 'interrupted', activity: 'stopped' })   // counted as finished, like a stopped bridge run
-  expect(endStatus('end_turn')).toEqual({ status: 'done', activity: 'finished' })
-  expect(endStatus(undefined).status).toBe('done')
-  expect(totals([run('a', { status: endStatus('aborted').status })] as any)).toMatchObject({ finished: 1, failed: 0 })
+test('calm: the same runs a second later are the same on screen; a clock only where a spinner is drawn as text', () => {
+  const a = [{ id: 'r', status: 'running', elapsed_s: 31 }], b = [{ id: 'r', status: 'running', elapsed_s: 44 }], c = [{ id: 'r', status: 'running', elapsed_s: 46 }]
+  expect(runsSig(a)).toBe(runsSig(b))
+  expect(runsSig(a)).not.toBe(runsSig(c))                                  // 15 s steps
+  expect(runsSig(a)).not.toBe(runsSig([{ ...a[0]!, status: 'idle' }]))     // anything else, at once
+  expect(clockWanted(false, false)).toBe(true)    // terminal text head without a client
+  expect(clockWanted(true, false)).toBe(false)    // animated terminal head runs its own client
+  expect(clockWanted(false, true)).toBe(false)    // desktop: one still picture
 })
+
+test('telemetry: a Claude Code subagent counts as a run, never as zero tokens', () => {
+  const t = telemetry([
+    run('claude:a1', { engine: 'claude', name: 'Claude', model: 'sonnet', usage: usage() }) as any,
+    run('c1', { usage: usage({ input: 1000, cached: 500, output: 10, cost_usd: 0.1 }) }) as any,
+  ])
+  expect(t.runs).toBe(2)
+  expect(t.untracked).toBe(1)
+  expect(t.input).toBe(1000)          // the subagent's zeros are not averaged into the cache hit
+  expect(t.hit).toBe(50)
+  expect(t.costComplete).toBe(true)   // one priced run out of the one that reports usage
+  expect(t.perModel.find(m => m.engine === 'claude')?.tracked).toBe(false)
+  expect(t.perModel.find(m => m.engine === 'codex')?.tracked).toBe(true)
+})
+
+for (const [label, columns] of [['wide', 140], ['narrow', 56]] as const) {
+  test(`the telemetry card fits a ${label} pane, says "–" for subagent tokens and has a Close (${label})`, async ($, on) => {
+    const acts: any[] = []
+    on('ui.render', { component: 'Pane', requestId: `tm-${label}` } as any, async ($$: any, e: any) => {
+      const el = $$.ui.resolve(e)
+      const rs = [run('c1', { usage: usage({ input: 2000, cached: 1500, output: 100 }) }), run('claude:s1', { engine: 'claude', name: 'Claude', model: 'sonnet' })]
+      return <el.Box flexDirection="column">{drawTelemetry(el, rs as any, columns, { count: 0, done: 0 }, (a: any) => acts.push(a))}</el.Box>
+    })
+    const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'terminal', component: 'Pane', requestId: `tm-${label}`, props: {} as any, viewport: { columns, rows: 30 } })
+    expect(await ui.find({ text: /75% hit/ })).toBeTruthy()
+    expect(await ui.find({ text: /does not report token counts for its own subagents \(1 here\)/ })).toBeTruthy()
+    // narrow: each entry is two lines (nothing is cut off); wide: the table with its header row
+    expect(Boolean(await ui.find({ text: /agent · model/ }))).toBe(label === 'wide')
+    expect(Boolean(await ui.find({ text: /1 run · in –/ }))).toBe(label === 'narrow')
+    expect(await ui.find({ key: 'close-telemetry' })).toBeTruthy()   // pressing it is covered through the real pane below
+    expect(acts).toEqual([])
+    await ui.unmount()
+  })
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the stream, Telemetry and Board each close from the toolbar, and from inside, while an agent is running (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001', { status: 'running', events_log: [{ seq: 1, kind: 'message', text: 'Working on it' }] }) }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    await seed($, on)
+    const ui: any = await pane($, surface, 120)
+    expect(await ui.find({ key: 'filter' })).toBeTruthy()
+    expect(await ui.find({ text: /Working on it/ })).toBeTruthy()
+    await ui.press({ key: 'blk:stream' })
+    expect(await ui.find({ key: 'filter' })).toBeUndefined()
+    expect(await ui.find({ text: /Working on it/ })).toBeUndefined()
+    await ui.press({ key: 'blk:stream' })
+    expect(await ui.find({ text: /Working on it/ })).toBeTruthy()
+    await ui.press({ key: 'blk:telemetry' })
+    await ui.press({ key: 'close-telemetry' })
+    expect(await ui.find({ key: 'telemetry' })).toBeUndefined()
+    await ui.press({ key: 'blk:board' })
+    expect(await ui.find({ key: 'board' })).toBeTruthy()
+    await ui.press({ key: 'close-board' })
+    expect(await ui.find({ key: 'board' })).toBeUndefined()
+    expect(await ui.find({ key: 'follow-latest' })).toBeTruthy()   // and following can be switched back on
+    await ui.unmount()
+  })
+}

@@ -4,6 +4,12 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 
 ## Unreleased
 
+### Fixed
+
+- **The Claude Code pane no longer fights you while an agent works.** Reported live: with Codex running, the pane could not be scrolled and the toolbar buttons seemed dead; both worked again once it finished. Cause: the pane followed the transcript's end (it scrolls there whenever output grows) and only a Telemetry/Board toggle or a scroll event stopped that, so a press on Hide launcher, Hide stats, a filter, Models and so on was followed by a jump away from the toolbar, and the change happened out of sight. Now every press that is not about the transcript stops following; a new **↓ Latest** button on the stream filter row turns it back on. The poll also stops redrawing the pane when nothing changed (same runs, same inbox, same partial text; "last heard from" is written every 5 s, not every second), and the 250 ms redraw clock runs only for the terminal's text spinner, not for the desktop's still head.
+- **Every block closes.** New **Hide stream / Show stream** in the tool row (the run's filter and transcript), and a **✕ Close** inside Telemetry and Board, next to Hide launcher and Hide stats.
+- **Telemetry fits any width.** A narrow pane gets two lines per agent instead of a table with cut-off columns. Claude Code's own subagents show "–" for tokens instead of a misleading 0 (Claude Code gives mods no token counts for them) and no longer pull the cache hit and spend down.
+
 ## 0.1.1 - 2026-12-11
 
 ### Fixed

@@ -52,33 +52,40 @@ export type ModelRow = {
   engine: string; name: string; colour: string; model: string; runs: number
   input: number; cached: number; output: number; reasoning: number
   contextUsed: number; contextWindow: number | null; cost: number | null; hit: number | null
+  /** false when every run in the row is a Claude Code subagent: the host reports no token counts for those */
+  tracked: boolean
 }
 export type Telemetry = {
   runs: number; input: number; cached: number; output: number; reasoning: number
   hit: number | null; peak: number | null; cost: number | null; costComplete: boolean; perModel: ModelRow[]
+  /** runs whose tokens nobody reports (Claude Code's own subagents): counted as runs, not as zero tokens */
+  untracked: number
 }
 
 /** The telemetry the Antigravity panel shows, for this session's runs: the same math as the bridge's usage_totals
  *  (telemetry_service.py), done here so Claude's own subagents count too and no extra request is needed. */
 export function telemetry(runs: RunView[]): Telemetry {
   const rows = new Map<string, ModelRow>()
-  let input = 0, cached = 0, output = 0, reasoning = 0, peak: number | null = null, cost = 0, priced = 0
+  let input = 0, cached = 0, output = 0, reasoning = 0, peak: number | null = null, cost = 0, priced = 0, untracked = 0
   for (const r of runs) {
     const u = r.usage
+    const sub = String(r.id).startsWith('claude:')   // a Claude Code subagent tab: its usage is never reported to a mod
     const c = Math.max(0, u.cached || 0)
     const i = Math.max(c, u.input || 0)
     const o = Math.max(0, u.output || 0)
     const th = Math.max(0, u.reasoning || 0)
-    input += i; cached += c; output += o; reasoning += th
+    if (!sub) { input += i; cached += c; output += o; reasoning += th }
     // one decimal, as the bridge's usage_totals rounds it (pct() is the card's whole number)
     const p = u.context_window ? Math.round(Math.min(1000, (1000 * (u.context_used || 0)) / u.context_window)) / 10 : null
-    if (p != null) peak = peak == null ? p : Math.max(peak, p)
-    if (u.cost_usd != null) { cost += u.cost_usd; priced++ }
+    if (!sub && p != null) peak = peak == null ? p : Math.max(peak, p)
+    if (!sub && u.cost_usd != null) { cost += u.cost_usd; priced++ }
     const key = `${r.engine}\u0000${r.model || 'default'}`
     const row = rows.get(key) ?? {
       engine: r.engine, name: r.name ?? r.engine, colour: r.color ?? '', model: r.model || 'default', runs: 0,
-      input: 0, cached: 0, output: 0, reasoning: 0, contextUsed: 0, contextWindow: null, cost: null, hit: null,
+      input: 0, cached: 0, output: 0, reasoning: 0, contextUsed: 0, contextWindow: null, cost: null, hit: null, tracked: false,
     }
+    if (sub) { untracked++; row.runs++; rows.set(key, row); continue }
+    row.tracked = true
     row.runs++; row.input += i; row.cached += c; row.output += o; row.reasoning += th
     if (u.context_window) {
       row.contextUsed = Math.max(row.contextUsed, u.context_used || 0)
@@ -91,6 +98,6 @@ export function telemetry(runs: RunView[]): Telemetry {
     .sort((a, b) => b.input + b.output - (a.input + a.output))
   return {
     runs: runs.length, input, cached, output, reasoning, hit: cacheHit({ input, cached }), peak,
-    cost: priced ? Math.round(cost * 1e4) / 1e4 : null, costComplete: runs.length > 0 && priced === runs.length, perModel,
+    cost: priced ? Math.round(cost * 1e4) / 1e4 : null, costComplete: runs.length > untracked && priced === runs.length - untracked, perModel, untracked,
   }
 }

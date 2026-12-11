@@ -17,9 +17,10 @@ export type PanelAction =
   | { type: 'search'; text: string }
   | { type: 'boardTo'; to: string }
   | { type: 'boardPost'; to: string; text: string }
+  | { type: 'follow' }
 
-/** Blocks a person can hide (launcher, stat tiles) or open (telemetry, board). */
-export type Block = 'launcher' | 'tiles' | 'telemetry' | 'board'
+/** Blocks a person can hide (launcher, stat tiles, the run's stream) or open (telemetry, board). */
+export type Block = 'launcher' | 'tiles' | 'stream' | 'telemetry' | 'board'
 export type FilterKind = 'all' | 'messages' | 'tools' | 'edits' | 'thinking' | 'problems'
 export type View = { hide: Block[]; open: Block[]; filter: FilterKind; search: string; confirmRestart: boolean; boardTo: string }
 export const DEFAULT_VIEW: View = { hide: [], open: [], filter: 'all', search: '', confirmRestart: false, boardTo: 'all' }
@@ -52,13 +53,12 @@ const ACCENT = '#D97757'
 const OK = '#5FD38D'
 const BAD = '#F7768E'
 
-/** Flip one block. Opening Telemetry or Board releases the pane: it stops following the transcript's end while the person reads. */
-export function toggleBlock(v: View, block: Block): { view: View; releasePane: boolean } {
+/** Flip one block: Telemetry and Board open and close, the others hide and show. */
+export function toggleBlock(v: View, block: Block): View {
   if (block === 'telemetry' || block === 'board') {
-    const opening = !v.open.includes(block)
-    return { view: { ...v, open: opening ? [...v.open, block] : v.open.filter(b => b !== block) }, releasePane: opening }
+    return { ...v, open: v.open.includes(block) ? v.open.filter(b => b !== block) : [...v.open, block] }
   }
-  return { view: { ...v, hide: v.hide.includes(block) ? v.hide.filter(b => b !== block) : [...v.hide, block] }, releasePane: false }
+  return { ...v, hide: v.hide.includes(block) ? v.hide.filter(b => b !== block) : [...v.hide, block] }
 }
 
 export const shown = (v: View, b: Block): boolean => (b === 'telemetry' || b === 'board') ? v.open.includes(b) : !v.hide.includes(b)
@@ -79,6 +79,7 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
         {toggle('board', '▾ Board', '▸ Board')}
         {toggle('launcher', 'Hide launcher', 'Show launcher')}
         {toggle('tiles', 'Hide stats', 'Show stats')}
+        {toggle('stream', 'Hide stream', 'Show stream')}
         <Button key="tool:models" label={busy('tool:models', '↻ Models', 'Refreshing…', '✓ Refreshed')} onPress={() => act({ type: 'refreshModels' })} />
         {v.confirmRestart ? null
           : <Button key="tool:restart" label={busy('tool:restart', '⟲ Restart bridge', 'Restarting…', '✓ Restarted')} onPress={() => act({ type: 'restartBridge', confirmed: false })} />}
@@ -96,15 +97,22 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
   )
 }
 
-/** Telemetry for this session's runs: totals, cache hit, peak context, spend, then one row per agent and model. */
-export function drawTelemetry(el: any, runs: RunView[], columns = 120, elsewhere: ElsewhereAgents = { count: 0, done: 0 }) {
+/** Telemetry for this session's runs: totals, cache hit, peak context, spend, then one entry per agent and model. A wide pane
+ *  gets the table; a narrow one gets two lines per entry, so no column is ever cut off. Close hides the section. */
+export function drawTelemetry(el: any, runs: RunView[], columns = 120, elsewhere: ElsewhereAgents = { count: 0, done: 0 },
+                              act?: (a: PanelAction) => void) {
+  const wide = columns >= 100
   const nameW = Math.max(14, Math.min(34, columns - 56))
-  const { Box, Text } = el
+  const { Box, Text, Button } = el
   const t = telemetry(runs)
   const cost = t.cost == null ? '–' : `$${t.cost.toFixed(2)}${t.costComplete ? '' : '+'}`
+  const tok = (m: { tracked: boolean }, v: string) => (m.tracked ? v : '–')
   return (
     <Box key="telemetry" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
-      <Text wrap="truncate-end"><Text color={ACCENT} bold>Telemetry</Text><Text dimColor>  ·  this session's runs, Claude subagents included</Text></Text>
+      <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+        <Box flexShrink={1} minWidth={0}><Text wrap="truncate-end"><Text color={ACCENT} bold>Telemetry</Text><Text dimColor>  ·  this session's runs, Claude subagents included</Text></Text></Box>
+        {act ? <Button key="close-telemetry" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'telemetry' })} /> : null}
+      </Box>
       {elsewhere.count > 0 ? (
         <Text key="tm-elsewhere" dimColor wrap="wrap">
           {elsewhere.count} agent{elsewhere.count === 1 ? '' : 's'} on this folder's board {elsewhere.count === 1 ? 'is' : 'are'} not counted here
@@ -113,26 +121,35 @@ export function drawTelemetry(el: any, runs: RunView[], columns = 120, elsewhere
       ) : null}
       {t.runs === 0 ? <Text dimColor>No runs of this session yet: nothing to count.</Text> : (
         <Box flexDirection="column">
-          <Text wrap="truncate-end">
+          <Text wrap="wrap">
             <Text dimColor>tokens </Text><Text>in {kTok(t.input)} · out {kTok(t.output)}{t.reasoning ? ` (${kTok(t.reasoning)} thinking)` : ''}</Text>
             <Text dimColor>  ·  cache </Text><Text color={t.hit != null && t.hit >= 50 ? OK : undefined}>{t.hit == null ? '–' : `${t.hit}% hit`}</Text>
             <Text dimColor> ({kTok(t.cached)} cached)</Text>
           </Text>
-          <Text wrap="truncate-end">
+          <Text wrap="wrap">
             <Text dimColor>peak context </Text><Text color={t.peak != null && t.peak > 80 ? BAD : undefined}>{t.peak == null ? '–' : `${t.peak}%`}</Text>
             <Text dimColor>  ·  spend </Text><Text>{cost}</Text>
             <Text dimColor>{t.cost == null ? '' : t.costComplete ? ' at API price' : ' at API price (some CLIs report no cost)'}</Text>
           </Text>
-          <Text dimColor wrap="truncate-end">{'agent · model'.padEnd(nameW)} runs     in   cache    out   spend  context</Text>
+          {wide ? <Text dimColor wrap="truncate-end">{'agent · model'.padEnd(nameW)} runs     in   cache    out   spend  context</Text> : null}
           {t.perModel.map(m => {
             const ctx = m.contextWindow ? `${Math.min(100, Math.round((100 * m.contextUsed) / m.contextWindow))}% of ${kTok(m.contextWindow)}` : '–'
-            return (
+            const hit = m.hit == null ? '–' : `${Math.round(m.hit)}%`
+            const price = m.cost == null ? '–' : `$${m.cost.toFixed(2)}`
+            const colour = m.colour || ENGINE[m.engine] || '#CDD6F4'
+            return wide ? (
               <Text key={`tm:${m.engine}:${m.model}`} wrap="truncate-end">
-                <Text color={m.colour || ENGINE[m.engine] || '#CDD6F4'}>{`${m.name} · ${m.model}`.slice(0, nameW - 1).padEnd(nameW)}</Text>
-                <Text>{String(m.runs).padStart(4)} {kTok(m.input).padStart(6)} {(m.hit == null ? '–' : `${Math.round(m.hit)}%`).padStart(6)} {kTok(m.output).padStart(6)} {(m.cost == null ? '–' : `$${m.cost.toFixed(2)}`).padStart(7)}  {ctx}</Text>
+                <Text color={colour}>{`${m.name} · ${m.model}`.slice(0, nameW - 1).padEnd(nameW)}</Text>
+                <Text>{String(m.runs).padStart(4)} {tok(m, kTok(m.input)).padStart(6)} {tok(m, hit).padStart(6)} {tok(m, kTok(m.output)).padStart(6)} {tok(m, price).padStart(7)}  {tok(m, ctx)}</Text>
               </Text>
+            ) : (
+              <Box key={`tm:${m.engine}:${m.model}`} flexDirection="column">
+                <Text color={colour} wrap="truncate-end">{m.name} · {m.model}</Text>
+                <Text dimColor wrap="wrap">  {m.runs} run{m.runs === 1 ? '' : 's'} · in {tok(m, kTok(m.input))} · cache {tok(m, hit)} · out {tok(m, kTok(m.output))} · spend {tok(m, price)} · context {tok(m, ctx)}</Text>
+              </Box>
             )
           })}
+          {t.untracked > 0 ? <Text dimColor wrap="wrap">– Claude Code does not report token counts for its own subagents ({t.untracked} here), so they are counted as runs only.</Text> : null}
         </Box>
       )}
     </Box>
@@ -154,7 +171,10 @@ export function drawBoard(el: any, b: BoardView | null, runs: RunSummary[], to: 
   }
   return (
     <Box key="board" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1} rowGap={1}>
-      <Text wrap="truncate-end"><Text color={ACCENT} bold>Board</Text><Text dimColor>  ·  {b?.workspace ? one(b.workspace, 80) : 'this folder'} · shared claims, this session's messages · agents working here only</Text></Text>
+      <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+        <Box flexShrink={1} minWidth={0}><Text wrap="truncate-end"><Text color={ACCENT} bold>Board</Text><Text dimColor>  ·  {b?.workspace ? one(b.workspace, 80) : 'this folder'} · shared claims, this session's messages · agents working here only</Text></Text></Box>
+        <Button key="close-board" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'board' })} />
+      </Box>
       {!b ? <Text dimColor>Reading the board…</Text> : b.error ? <Text color={BAD} wrap="wrap">Could not read the board: {one(b.error, 200)}</Text> : (
         <Box flexDirection="column">
           <Text dimColor>agents</Text>
@@ -221,6 +241,7 @@ export function drawFilter(el: any, v: View, total: number, matching: number, ca
           <Button key={`flt:${k}`} label={`${v.filter === k ? '● ' : ''}${label}`} variant={v.filter === k ? 'primary' : undefined}
             onPress={() => act({ type: 'filter', kind: k })} />
         ))}
+        <Button key="follow-latest" label="↓ Latest" onPress={() => act({ type: 'follow' })} />
         {narrowed ? <Text dimColor>{matching} of {total} steps</Text> : null}
       </Box>
       {canType && Input ? (

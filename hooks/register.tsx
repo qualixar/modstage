@@ -9,6 +9,7 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
+import { clockWanted, releasesPane, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
 import type { BoardView, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
@@ -350,6 +351,13 @@ function watchClaudeAgents(on: Parameters<Register>[0]): void {
 
 
 
+// whether the pane that was drawn last needs the redraw clock (see calm.ts); true until a render says otherwise
+let paneClock = true
+let lastRunsSig = ''
+let lastInboxSig = ''
+let lastPartial = ''
+let lastSeenWrite = 0
+
 function ensureTimer($: any): void {
   if (stopTimer) return
   stopTimer = $.clock.every(250, () => {
@@ -361,7 +369,7 @@ function ensureTimer($: any): void {
     if (beat % 4 === 0) void poll($)
     if (beat % 12 === 0) void readBoard($)
     if (beat % 240 === 0) void refreshAgents($)
-    if (!env.useClient || clientFault) {
+    if (paneClock && (!env.useClient || clientFault)) {
       void read($, runs).then(list => {
         if (list.some((r: RunSummary) => RUNNING.has(r.status))) void update($, tick, n => n + 1)
       })
@@ -395,16 +403,17 @@ async function poll($: any): Promise<void> {
   try {
     const got = await call($, 'GET', '/runs')
     const list = got.runs as RunSummary[]
-    await update($, runs, () => list)
+    const sig = runsSig(list)
+    if (sig !== lastRunsSig) { lastRunsSig = sig; await update($, runs, () => list) }   // the same runs again change nothing on screen
     const waiting = (await call($, 'GET', '/inbox')).pending as Pending[]
-    await update($, inbox, () => waiting)
+    if (JSON.stringify(waiting) !== lastInboxSig) { lastInboxSig = JSON.stringify(waiting); await update($, inbox, () => waiting) }
     const fresh = waiting.filter(p => !askedBefore.has(p.id))
     for (const p of fresh) askedBefore.add(p.id)
     if (fresh.length) {
       await revealInbox($)
       try { $.ui.toast(`${fresh[0]!.engine} needs you: ${fresh[0]!.title.slice(0, 90)}`) } catch { /* a toast must never stop the feed */ }
     }
-    await update($, bridgeError, () => '')
+    if (await read($, bridgeError)) await update($, bridgeError, () => '')
     // an empty agent list (the bridge was not up yet at start) is asked for again now, not a minute from now
     if (!((await read($, agents)) as StageAgent[]).length) void refreshAgents($)
     let id = await read($, selected)
@@ -414,6 +423,7 @@ async function poll($: any): Promise<void> {
       id = ''
       lastSeq = 0
       await update($, feed, () => [])
+      lastPartial = ''
       await update($, partial, () => '')
       await update($, selected, () => '')
     }
@@ -431,14 +441,14 @@ async function poll($: any): Promise<void> {
         lastSeq = fresh[fresh.length - 1]?.seq ?? lastSeq
         await update($, feed, old => [...old, ...fresh].slice(-1000))
       }
-      await update($, partial, () => d.partial ?? '')
+      if (String(d.partial ?? '') !== lastPartial) { lastPartial = String(d.partial ?? ''); await update($, partial, () => lastPartial) }
       const sig = `${id}:${lastSeq}:${String(d.partial ?? '').length}`
       if (sig !== lastGrowth) {
         lastGrowth = sig
         if (await read($, following)) wantEnd = true
       }
     }
-    await update($, updatedAt, () => Date.now())
+    if (Date.now() - lastSeenWrite >= SEEN_EVERY_MS) { lastSeenWrite = Date.now(); await update($, updatedAt, () => Date.now()) }
   } catch (err) {
     await update($, bridgeError, () => String((err as Error).message ?? err))
   } finally {
@@ -453,6 +463,7 @@ async function select($: any, id: string): Promise<void> {
   await update($, shown, () => FIRST_PAGE)
   wantEnd = true
   await update($, feed, () => [])
+  lastPartial = ''
   await update($, partial, () => '')
   await update($, selected, () => id)
   await poll($)
@@ -548,6 +559,11 @@ async function performPressed($: any, a: AnyAction, slot: string): Promise<void>
 /** Resolves false when the action failed (its error is shown as a toast), anything else when it went through. */
 async function performAction($: any, a: AnyAction): Promise<boolean | void> {
   try {
+    // a press near the top of the pane (a toggle, filter, launcher, board) must not be followed by a jump to the transcript's end
+    if (releasesPane(a.type)) {
+      wantEnd = false
+      await update($, following, () => false)
+    }
     switch (a.type) {
       case 'select': return await select($, a.id)
       case 'send':
@@ -571,14 +587,13 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
       case 'restartBridge': return await restartBridge($, a.confirmed)
       case 'cancelRestart': await update($, view, v => ({ ...v, confirmRestart: false })); return
       case 'toggleBlock': {
-        let release = false
-        await update($, view, v => { const got = toggleBlock(v, a.block); release = got.releasePane; return got.view })
-        // opening Telemetry or Board: the section sits above the transcript, so new output must not pull the pane to its end
-        if (release) {
-          wantEnd = false
-          await update($, following, () => false)
-        }
+        await update($, view, v => toggleBlock(v, a.block))
         if (a.block === 'board' || a.block === 'telemetry') await readBoard($)
+        return
+      }
+      case 'follow': {   // ↓ Latest: back to following the transcript's end
+        await update($, following, () => true)
+        wantEnd = true
         return
       }
       case 'filter': await update($, view, v => ({ ...v, filter: a.kind })); return
@@ -1315,7 +1330,7 @@ export const register: Register = on => {
     const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
     const boardNow = (await read($, board)) as BoardView | null
     const telemetryEl = blockShown(v, 'telemetry')
-      ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow?.agents)) : null
+      ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow?.agents), act) : null
     // the board is the session folder's: only runs working there can be messaged on it (the bridge refuses the others)
     const here = String((await $.session.cwd().catch(() => '')) ?? '').replace(/\/+$/, '')
     const boardEl = blockShown(v, 'board') ? drawBoard(els, boardNow,
@@ -1325,6 +1340,7 @@ export const register: Register = on => {
     // frame clock). Terminal: a small Client animates the text head; the tabs and the transcript are ordinary pane
     // content, so the engine scrolls the whole pane with the wheel, arrows and Page keys.
     const animated = !px && env.useClient && els.Client && !clientFault
+    paneClock = clockWanted(Boolean(animated), Boolean(px))
     const n = animated || px ? 4 : await read($, tick) // 4 = the resting spinner glyph
     let head: any
     if (animated) {
@@ -1336,8 +1352,9 @@ export const register: Register = on => {
     const colour = run?.color ?? colours[run?.engine ?? ''] ?? '#CDD6F4'
     const visible = filterEvents(events, v.filter, v.search)
     const narrowed = v.filter !== 'all' || v.search !== ''
-    const filterEl = run ? drawFilter(els, v, events.length, visible.length, canType, act) : null
-    const transcript = run ? drawTranscript(els, {
+    const streamOn = blockShown(v, 'stream')
+    const filterEl = run && streamOn ? drawFilter(els, v, events.length, visible.length, canType, act) : null
+    const transcript = run && streamOn ? drawTranscript(els, {
       run: run as any, feed: visible, partial: narrowed ? '' : props.partial, open: new Set((await read($, openRows)) as string[]),
       shown: (await read($, shown)) as number, colour, spin: '✻',
     }, act) : null
