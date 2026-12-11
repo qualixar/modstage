@@ -4,6 +4,8 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-11
+
 ### Fixed
 
 - **Telemetry that says why it is empty (Claude Code panel).** A session only ever sees runs it started, while the Board lists every agent that ever joined the folder, so Telemetry could read "0 runs" next to a busy Board. Telemetry now adds one quiet line naming the agents of other sessions (or Antigravity) that were active on the folder's board in the last 24 hours and are not counted. It reads the roster with a new read-only `board_peek` operation: opening Telemetry no longer joins the board or adds a row the Antigravity panel would list, and it writes nothing (a board no bridge is holding is opened immutable: no WAL files, no migration, no keeper sweep). Ownership is unchanged.

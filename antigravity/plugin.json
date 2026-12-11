@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "modstage",
   "displayName": "ModStage",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Live multi-agent mission control panel inside Antigravity: run, watch, steer mid-turn, and approve Claude Code, Codex, Grok, Meta Muse, Qoder, Hermes, OpenCode, and Antigravity with shared file leases.",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
