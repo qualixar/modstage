@@ -4,8 +4,8 @@ import type { Bridge } from './fake-bridge.ts'
 import { autonomyLabel, cacheHit, telemetry, totals } from '../hooks/ui/format.ts'
 import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
-import { DEFAULT_VIEW, drawTelemetry, filterEvents, shown, toggleBlock } from '../hooks/ui/panels.tsx'
-import { boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
+import { DEFAULT_VIEW, drawTelemetry, filterEvents, PANE_ID, shown, toggleBlock } from '../hooks/ui/panels.tsx'
+import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, LIVE_WITHIN_S, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from '../hooks/ui/calm.ts'
 import { drawHead } from '../hooks/ui/stage.tsx'
 import { endStatus } from '../hooks/claude-agents.ts'
 import { headParts } from '../hooks/ui/head.ts'
@@ -31,6 +31,10 @@ const AGENTS = [
 async function pane($: any, surface: 'desktop' | 'terminal', rows = 80) {
   const ui = await $.ui.mount({ plugin: 'modstage', surface, component: 'Pane', requestId: 'modstage', props: { bodyColumns: 150 } as any, viewport: { columns: 160, rows } })
   return ui
+}
+/** One of the side panes (Telemetry, Board, Debug): a pane of its own, beside the main one. */
+async function side($: any, surface: 'desktop' | 'terminal', name: 'telemetry' | 'board' | 'debug', rows = 80) {
+  return $.ui.mount({ plugin: 'modstage', surface, component: 'Pane', requestId: PANE_ID[name], props: { bodyColumns: 120 } as any, viewport: { columns: 130, rows } })
 }
 /** Start the fake bridge's run new00001 through stage_start: its poll fills the panel and selects that run. */
 async function seed($: any, on: any) {
@@ -155,18 +159,23 @@ for (const surface of ['desktop', 'terminal'] as const) {
     fakeBridge(on, b)
     await seed($, on)
     const ui: any = await pane($, surface, 120)
-    expect(await ui.find({ key: 'telemetry' })).toBeUndefined()
-    await ui.press({ key: 'blk:telemetry' })
-    expect(await ui.find({ key: 'telemetry' })).toBeTruthy()
-    expect(await ui.find({ text: /75% hit/ })).toBeTruthy()
+    expect(await ui.find({ key: 'telemetry' })).toBeUndefined()   // Telemetry and Board are panes of their own, not cards in this one
+    expect(await ui.find({ key: 'board' })).toBeUndefined()
+    await ui.press({ key: 'pane:telemetry' })
+    const tel = await side($, surface, 'telemetry')
+    expect(await tel.find({ key: 'telemetry' })).toBeTruthy()
+    expect(await tel.find({ text: /75% hit/ })).toBeTruthy()
+    await tel.unmount()
 
-    await ui.press({ key: 'blk:board' })
-    expect(await ui.find({ key: 'board' })).toBeTruthy()
-    expect(await ui.find({ text: /src\/db_schema\.py/ })).toBeTruthy()   // the claim row, not the agent row
-    await ui.press({ key: 'bto:new00001' })
-    await ui.input({ key: 'board-input', text: 'take the tests next' })
+    await ui.press({ key: 'pane:board' })
+    const brd = await side($, surface, 'board')
+    expect(await brd.find({ key: 'board' })).toBeTruthy()
+    expect(await brd.find({ text: /src\/db_schema\.py/ })).toBeTruthy()   // the claim row, not the agent row
+    await brd.press({ key: 'bto:new00001' })
+    await brd.input({ key: 'board-input', text: 'take the tests next' })
     const sent = (b.claude ?? []).filter((c: any) => c.op === 'send')
     expect(sent.at(-1)).toMatchObject({ to: 'new00001', body: 'take the tests next', kind: 'info', session: 'sess-A' })
+    await brd.unmount()
 
     expect(await ui.find({ text: /Bash pytest/ })).toBeTruthy()
     await ui.press({ key: 'flt:messages' })
@@ -271,9 +280,11 @@ for (const surface of ['desktop', 'terminal'] as const) {
     fakeBridge(on, b)
     await seed($, on)
     const ui: any = await pane($, surface, 120)
-    await ui.press({ key: 'blk:board' })
-    expect(await ui.find({ key: 'bto:new00001' })).toBeTruthy()
-    expect(await ui.find({ key: 'bto:far00001' })).toBeUndefined()
+    await ui.press({ key: 'pane:board' })
+    const brd = await side($, surface, 'board')
+    expect(await brd.find({ key: 'bto:new00001' })).toBeTruthy()
+    expect(await brd.find({ key: 'bto:far00001' })).toBeUndefined()
+    await brd.unmount()
     await ui.unmount()
   })
 }
@@ -339,8 +350,10 @@ for (const surface of ['desktop', 'terminal'] as const) {
     on('ui.open', () => ({ value: undefined }))
     await withPoll($)
     const ui: any = await pane($, surface, 80)
-    await ui.press({ key: 'blk:telemetry' })
-    expect(await ui.find({ text: /2 agents on this folder's board are not counted here \(1 done\)/ })).toBeTruthy()
+    await ui.press({ key: 'pane:telemetry' })
+    const tel = await side($, surface, 'telemetry')
+    expect(await tel.find({ text: /2 agents on this folder's board are not counted here \(1 done\)/ })).toBeTruthy()
+    await tel.unmount()
     // reading it for telemetry is a peek: the session does not join the board, and no inbox is read
     const ops = (b.claude ?? []).map((c: any) => c.op)
     expect(ops).toContain('board_peek')
@@ -364,9 +377,9 @@ for (const surface of ['desktop', 'terminal'] as const) {
 }
 
 test('every block can be closed and opened again; only a move about the transcript jumps the pane to its end', () => {
-  for (const b of ['launcher', 'tiles', 'stream', 'telemetry', 'board', 'debug'] as const) {
+  for (const b of ['launcher', 'tiles', 'stream'] as const) {
     const once = toggleBlock(DEFAULT_VIEW, b)
-    expect(shown(once, b)).toBe(b === 'telemetry' || b === 'board' || b === 'debug')   // those start closed, the rest start open
+    expect(shown(once, b)).toBe(false)   // they start shown
     expect(shown(toggleBlock(once, b), b)).toBe(!shown(once, b))
   }
   for (const type of ['select', 'send', 'launch', 'follow']) expect(jumpsToEnd(type)).toBe(true)
@@ -421,9 +434,10 @@ for (const [label, columns] of [['wide', 140], ['narrow', 56]] as const) {
 }
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`the stream, Telemetry and Board each close from the toolbar, and from inside, while an agent is running (${surface})`, async ($, on) => {
+  test(`the stream closes from the toolbar; Telemetry, Board and Debug are panes that close from inside (${surface})`, async ($, on) => {
     const b: Bridge = { runs: { new00001: run('new00001', { status: 'running', events_log: [{ seq: 1, kind: 'message', text: 'Working on it' }] }) }, decided: [], session: 'sess-A', agents: AGENTS }
     fakeBridge(on, b)
+    on('ui.close', () => ({ value: { closed: true } }))
     await seed($, on)
     const ui: any = await pane($, surface, 120)
     expect(await ui.find({ key: 'filter' })).toBeTruthy()
@@ -433,14 +447,15 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await ui.find({ text: /Working on it/ })).toBeUndefined()
     await ui.press({ key: 'blk:stream' })
     expect(await ui.find({ text: /Working on it/ })).toBeTruthy()
-    await ui.press({ key: 'blk:telemetry' })
-    await ui.press({ key: 'close-telemetry' })
-    expect(await ui.find({ key: 'telemetry' })).toBeUndefined()
-    await ui.press({ key: 'blk:board' })
-    expect(await ui.find({ key: 'board' })).toBeTruthy()
-    await ui.press({ key: 'close-board' })
-    expect(await ui.find({ key: 'board' })).toBeUndefined()
-    expect(await ui.find({ key: 'follow-latest' })).toBeTruthy()   // and following can be switched back on
+    for (const name of ['telemetry', 'board', 'debug'] as const) {
+      expect(await ui.find({ key: `pane:${name}` })).toBeTruthy()   // one button each in the tool row
+      await ui.press({ key: `pane:${name}` })
+      const p = await side($, surface, name)
+      expect(await p.find({ key: name })).toBeTruthy()
+      await p.press({ key: `close-${name}` })   // the card's own Close closes its pane
+      await p.unmount()
+    }
+    expect(await ui.find({ key: 'follow-latest' })).toBeTruthy()
     await ui.unmount()
   })
 }
@@ -493,17 +508,17 @@ test('the debug counters count draws and keep the gaps between the last few', ()
 })
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`the Debug section opens from the tool row and closes from inside (${surface})`, async ($, on) => {
+  test(`the Debug pane shows the draw counters (${surface})`, async ($, on) => {
     const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
     fakeBridge(on, b)
     await seed($, on)
     const ui: any = await pane($, surface, 100)
-    expect(await ui.find({ key: 'debug' })).toBeUndefined()
-    await ui.press({ key: 'blk:debug' })
-    expect(await ui.find({ key: 'debug' })).toBeTruthy()
-    expect(await ui.find({ text: /draws \d+/ })).toBeTruthy()
-    await ui.press({ key: 'close-debug' })
-    expect(await ui.find({ key: 'debug' })).toBeUndefined()
+    expect(await ui.find({ text: new RegExp(BUILD) })).toBeTruthy()   // the footer says which build is running
+    await ui.press({ key: 'pane:debug' })
+    const dbg = await side($, surface, 'debug')
+    expect(await dbg.find({ text: /draws \d+/ })).toBeTruthy()
+    expect(await dbg.find({ text: new RegExp(`build ${BUILD}`) })).toBeTruthy()
+    await dbg.unmount()
     await ui.unmount()
   })
 }
@@ -516,18 +531,17 @@ test('the room left at the end of the pane grows with what is open, and has a ce
 })
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`the pane ends with room to scroll past its last row, more when more is open (${surface})`, async ($, on) => {
+  test(`the pane ends with room to scroll past its last row, less when the launcher or stream is hidden (${surface})`, async ($, on) => {
     const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
     fakeBridge(on, b)
     await seed($, on)
     const ui: any = await pane($, surface, 100)
     const rows = async () => Number((await ui.find({ key: 'end-pad' }))?.props?.height)
-    const closed = await rows()
-    await ui.press({ key: 'blk:telemetry' })
-    await ui.press({ key: 'blk:board' })
-    expect(await rows()).toBe(closed + 12)
-    await ui.press({ key: 'blk:launcher' })   // hiding the launcher takes its share away
-    expect(await rows()).toBe(closed + 12 - 8)
+    expect(await rows()).toBe(22)
+    await ui.press({ key: 'blk:launcher' })
+    expect(await rows()).toBe(14)
+    await ui.press({ key: 'blk:stream' })
+    expect(await rows()).toBe(10)
     await ui.unmount()
   })
 }

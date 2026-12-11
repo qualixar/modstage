@@ -9,9 +9,10 @@ import type { Json } from './bridge.ts'
 import { blankUsage, CLAUDE_COLOUR, claudeEditDetail, claudeToolDetail, clip, describe, endStatus, liveClaude, MAX_EVENTS, MAX_RUNS } from './claude-agents.ts'
 import { ANSWER_MS, CLAUDE_AGENT, FOLDER_DRAFT, PRESS_MS, clearDrafts, draftKeyOf, setDraft, drawComposer, drawInbox, drawLauncher, drawSetup, effortsFor, installLine, pressKey } from './ui/native.tsx'
 import type { Answered, NativeAction } from './ui/native.tsx'
-import { boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
+import { BUILD, boardSig, clockWanted, endPadRows, jumpsToEnd, newTrace, noteRender, runsSig, SEEN_EVERY_MS } from './ui/calm.ts'
 import { DEFAULT_VIEW, drawBoard, drawDebug, drawFilter, drawTelemetry, drawToolbar, elsewhereOf, filterEvents, shown as blockShown, toggleBlock } from './ui/panels.tsx'
-import type { BoardView, PanelAction, View } from './ui/panels.tsx'
+import { PANE_ID, PANE_TITLE } from './ui/panels.tsx'
+import type { BoardView, PaneName, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
 import { widthFor } from './ui/head.ts'
 import { colourOf } from './ui/palette.ts'
@@ -485,9 +486,21 @@ async function restartBridge($: any, confirmed: boolean): Promise<boolean | void
   $.ui.toast('ModStage: the bridge restarted')
 }
 
+/** This session's runs: the bridge's and Claude's own subagents (their ids carry `claude:`). */
+async function allRunsOf($: any): Promise<{ bridgeRuns: RunSummary[]; all: RunSummary[] }> {
+  const bridgeRuns = (await read($, runs)) as RunSummary[]
+  const claude = liveClaude((await read($, claudeRuns)) as RunSummary[]).map(r => ({ ...r, id: `claude:${r.id}` }))
+  return { bridgeRuns, all: [...bridgeRuns, ...claude] }
+}
+
 /** Read the folder's board for its section: the board and the messages waiting for this session (peeked, not cleared). */
 let boardReading = false
 let lastBoardSig = ''
+// when each side pane was last drawn: a closed or hidden pane is not drawn, so its data stops being read
+const paneSeenAt: Record<PaneName, number> = { telemetry: 0, board: 0, debug: 0 }
+// long: a pane nobody scrolls is not redrawn for a while, yet it must keep its data fresh; closing it from inside stops the reading at once
+const PANE_LIVE_MS = 10 * 60 * 1000
+const paneLive = (p: PaneName) => Date.now() - paneSeenAt[p] < PANE_LIVE_MS
 const trace = newTrace()   // counters for the Debug section
 /** The board atom, written only when the board changed: it is read every 3 s and mostly says the same thing. */
 async function setBoard($: any, next: BoardView): Promise<void> {
@@ -499,10 +512,9 @@ async function setBoard($: any, next: BoardView): Promise<void> {
 let boardAgain = false   // asked for while a read was in flight (the Board opened during a peek): read once more when it ends
 
 async function readBoard($: any): Promise<void> {
-  const open = (await read($, view)) as View
-  const full = blockShown(open, 'board')
+  const full = paneLive('board')
   // Telemetry alone only needs to know who else is on the board: a read-only peek that does not join it
-  if (!(full || blockShown(open, 'telemetry'))) return
+  if (!(full || paneLive('telemetry'))) return
   if (boardReading) { boardAgain = true; return }
   boardReading = true
   try {
@@ -588,7 +600,17 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
       case 'cancelRestart': await update($, view, v => ({ ...v, confirmRestart: false })); return
       case 'toggleBlock': {
         await update($, view, v => toggleBlock(v, a.block))
-        if (a.block === 'board' || a.block === 'telemetry') await readBoard($)
+        return
+      }
+      case 'openPane': {
+        paneSeenAt[a.pane] = Date.now()   // read its data from the start
+        await $.ui.open({ id: PANE_ID[a.pane], title: PANE_TITLE[a.pane], focus: true })
+        if (a.pane !== 'debug') await readBoard($)
+        return
+      }
+      case 'closePane': {
+        paneSeenAt[a.pane] = 0
+        await $.ui.close({ id: PANE_ID[a.pane] })
         return
       }
       case 'follow': return   // ↓ Latest: the jump is set above
@@ -1265,6 +1287,38 @@ export const register: Register = on => {
     return stackBand(rest as any, 'modstage', mine as any) as any
   })
 
+  // Telemetry, Board and Debug each have a pane of their own (a tab beside the main one). They used to be cards inside the
+  // main pane, which made it tall and mixed, and the main pane could no longer be scrolled (it scrolled well until 0.0.20).
+  on('ui.render', { component: 'Pane', requestId: PANE_ID.telemetry }, async ($, e) => {
+    paneSeenAt.telemetry = Date.now()
+    const els: any = $.ui.resolve(e)
+    const { Box } = els
+    const { all } = await allRunsOf($)
+    const cols = Number((e.props as any).bodyColumns)
+    const boardNow = (await read($, board)) as BoardView | null
+    const act = (a: AnyAction) => void perform($, a)
+    return <Box flexDirection="column" rowGap={1}>{drawTelemetry(els, all as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow?.agents), act)}</Box>
+  })
+  on('ui.render', { component: 'Pane', requestId: PANE_ID.board }, async ($, e) => {
+    paneSeenAt.board = Date.now()
+    const els: any = $.ui.resolve(e)
+    const { Box } = els
+    const { bridgeRuns } = await allRunsOf($)
+    const v = (await read($, view)) as View
+    const act = (a: AnyAction) => void perform($, a)
+    // the board is the session folder's: only runs working there can be messaged on it (the bridge refuses the others)
+    const here = String((await $.session.cwd().catch(() => '')) ?? '').replace(/\/+$/, '')
+    return <Box flexDirection="column" rowGap={1}>{drawBoard(els, (await read($, board)) as BoardView | null,
+      bridgeRuns.filter(r => String(r.cwd ?? '').replace(/\/+$/, '') === here), v.boardTo, e.surface !== 'mobile', act)}</Box>
+  })
+  on('ui.render', { component: 'Pane', requestId: PANE_ID.debug }, async ($, e) => {
+    paneSeenAt.debug = Date.now()
+    const els: any = $.ui.resolve(e)
+    const { Box } = els
+    const act = (a: AnyAction) => void perform($, a)
+    return <Box flexDirection="column" rowGap={1}>{drawDebug(els, trace, { wantEnd }, act)}</Box>
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     noteRender(trace, Date.now())
     await setup($)
@@ -1310,15 +1364,7 @@ export const register: Register = on => {
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null
-    const debugEl = blockShown(v, 'debug') ? drawDebug(els, trace, { wantEnd }, act) : null
     const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
-    const boardNow = (await read($, board)) as BoardView | null
-    const telemetryEl = blockShown(v, 'telemetry')
-      ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow?.agents), act) : null
-    // the board is the session folder's: only runs working there can be messaged on it (the bridge refuses the others)
-    const here = String((await $.session.cwd().catch(() => '')) ?? '').replace(/\/+$/, '')
-    const boardEl = blockShown(v, 'board') ? drawBoard(els, boardNow,
-      bridgeRuns.filter(r => String(r.cwd ?? '').replace(/\/+$/, '') === here), v.boardTo, canType, act) : null
     const bottom = run ? drawComposer(els, run, canType, act, pressedNow, look, (await read($, closing)) as string) : null
     // Desktop: the head is one vector picture sized to the pane, drawn right here (it animates by itself, so it needs no
     // frame clock). Terminal: a small Client animates the text head; the tabs and the transcript are ordinary pane
@@ -1347,17 +1393,14 @@ export const register: Register = on => {
         {inboxEl}
         {head}
         {toolsEl}
-        {debugEl}
-        {telemetryEl}
-        {boardEl}
         {launcherEl}
         {clientFault ? <Text dimColor wrap="truncate-end">animated view off ({clientFault}); drawing from the plugin instead</Text> : null}
         {drawTabs(els, props, n, act)}
         {filterEl}
         {transcript}
         {bottom}
-        <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT)</Text>
-        <Box key="end-pad" height={endPadRows({ sections: v.open.length, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') })} />
+        <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT) · {BUILD}</Text>
+        <Box key="end-pad" height={endPadRows({ sections: 0, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') })} />
       </Box>
     )
   })

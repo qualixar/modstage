@@ -57,3 +57,6 @@ export function noteRender(t: Trace, nowMs: number): void {
 export function endPadRows(open: { sections: number; launcher: boolean; stream: boolean }): number {
   return Math.min(60, 10 + 6 * open.sections + (open.launcher ? 8 : 0) + (open.stream ? 4 : 0))
 }
+
+/** Which build of the pane this is, shown in the footer and in Debug so a screen recording says what was running. Change it with the pane. */
+export const BUILD = 'side-panes-1'

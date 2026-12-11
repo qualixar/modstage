@@ -4,6 +4,7 @@
 import type { RunSummary } from '../../types'
 import { ENGINE, WARN } from './palette.ts'
 import { kTok, telemetry } from './format.ts'
+import { BUILD } from './calm.ts'
 import type { RunView } from './stage.tsx'
 import { draftOf, setDraft } from './native.tsx'
 import type { Pressed } from './native.tsx'
@@ -18,12 +19,20 @@ export type PanelAction =
   | { type: 'boardTo'; to: string }
   | { type: 'boardPost'; to: string; text: string }
   | { type: 'follow' }
+  | { type: 'openPane'; pane: PaneName }
+  | { type: 'closePane'; pane: PaneName }
 
-/** Blocks a person can hide (launcher, stat tiles, the run's stream) or open (telemetry, board). */
-export type Block = 'launcher' | 'tiles' | 'stream' | 'telemetry' | 'board' | 'debug'
+/** The sections that live in a pane of their own (a tab beside the main one), so the main pane stays as short and plain as it
+ *  was in 0.0.20, when it scrolled well. */
+export type PaneName = 'telemetry' | 'board' | 'debug'
+export const PANE_ID: Record<PaneName, string> = { telemetry: 'modstage-telemetry', board: 'modstage-board', debug: 'modstage-debug' }
+export const PANE_TITLE: Record<PaneName, string> = { telemetry: 'ModStage Telemetry', board: 'ModStage Board', debug: 'ModStage Debug' }
+
+/** Blocks of the main pane a person can hide (the launcher, the stat tiles, the run's stream). */
+export type Block = 'launcher' | 'tiles' | 'stream'
 export type FilterKind = 'all' | 'messages' | 'tools' | 'edits' | 'thinking' | 'problems'
-export type View = { hide: Block[]; open: Block[]; filter: FilterKind; search: string; confirmRestart: boolean; boardTo: string }
-export const DEFAULT_VIEW: View = { hide: [], open: [], filter: 'all', search: '', confirmRestart: false, boardTo: 'all' }
+export type View = { hide: Block[]; filter: FilterKind; search: string; confirmRestart: boolean; boardTo: string }
+export const DEFAULT_VIEW: View = { hide: [], filter: 'all', search: '', confirmRestart: false, boardTo: 'all' }
 
 export type BoardView = {
   workspace?: string
@@ -53,21 +62,18 @@ const ACCENT = '#D97757'
 const OK = '#5FD38D'
 const BAD = '#F7768E'
 
-/** Flip one block: Telemetry and Board open and close, the others hide and show. */
+/** Flip one block: hide it, or show it again. */
 export function toggleBlock(v: View, block: Block): View {
-  if (block === 'telemetry' || block === 'board' || block === 'debug') {
-    return { ...v, open: v.open.includes(block) ? v.open.filter(b => b !== block) : [...v.open, block] }
-  }
   return { ...v, hide: v.hide.includes(block) ? v.hide.filter(b => b !== block) : [...v.hide, block] }
 }
 
-export const shown = (v: View, b: Block): boolean => (b === 'telemetry' || b === 'board' || b === 'debug') ? v.open.includes(b) : !v.hide.includes(b)
+export const shown = (v: View, b: Block): boolean => !v.hide.includes(b)
 
 /** The tool row: model refresh, bridge restart (two steps), and a toggle per block. */
 export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}) {
   const { Box, Text, Button } = el
   const toggle = (b: Block, on: string, off: string) => (
-    <Button key={`blk:${b}`} label={shown(v, b) ? on : off} variant={(b === 'telemetry' || b === 'board' || b === 'debug') && shown(v, b) ? 'primary' : undefined}
+    <Button key={`blk:${b}`} label={shown(v, b) ? on : off}
       onPress={() => act({ type: 'toggleBlock', block: b })} />
   )
   const busy = (slot: string, idle: string, working: string, done: string) =>
@@ -75,12 +81,12 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
   return (
     <Box key="toolbar" flexDirection="column" rowGap={1}>
       <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
-        {toggle('telemetry', '▾ Telemetry', '▸ Telemetry')}
-        {toggle('board', '▾ Board', '▸ Board')}
+        <Button key="pane:telemetry" label="Telemetry ↗" onPress={() => act({ type: 'openPane', pane: 'telemetry' })} />
+        <Button key="pane:board" label="Board ↗" onPress={() => act({ type: 'openPane', pane: 'board' })} />
         {toggle('launcher', 'Hide launcher', 'Show launcher')}
         {toggle('tiles', 'Hide stats', 'Show stats')}
         {toggle('stream', 'Hide stream', 'Show stream')}
-        {toggle('debug', '▾ Debug', '▸ Debug')}
+        <Button key="pane:debug" label="Debug ↗" onPress={() => act({ type: 'openPane', pane: 'debug' })} />
         <Button key="tool:models" label={busy('tool:models', '↻ Models', 'Refreshing…', '✓ Refreshed')} onPress={() => act({ type: 'refreshModels' })} />
         {v.confirmRestart ? null
           : <Button key="tool:restart" label={busy('tool:restart', '⟲ Restart bridge', 'Restarting…', '✓ Restarted')} onPress={() => act({ type: 'restartBridge', confirmed: false })} />}
@@ -112,7 +118,7 @@ export function drawTelemetry(el: any, runs: RunView[], columns = 120, elsewhere
     <Box key="telemetry" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
       <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
         <Box flexShrink={1} minWidth={0}><Text wrap="truncate-end"><Text color={ACCENT} bold>Telemetry</Text><Text dimColor>  ·  this session's runs, Claude subagents included</Text></Text></Box>
-        {act ? <Button key="close-telemetry" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'telemetry' })} /> : null}
+        {act ? <Button key="close-telemetry" label="✕ Close" onPress={() => act({ type: 'closePane', pane: 'telemetry' })} /> : null}
       </Box>
       {elsewhere.count > 0 ? (
         <Text key="tm-elsewhere" dimColor wrap="wrap">
@@ -174,7 +180,7 @@ export function drawBoard(el: any, b: BoardView | null, runs: RunSummary[], to: 
     <Box key="board" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1} rowGap={1}>
       <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
         <Box flexShrink={1} minWidth={0}><Text wrap="truncate-end"><Text color={ACCENT} bold>Board</Text><Text dimColor>  ·  {b?.workspace ? one(b.workspace, 80) : 'this folder'} · shared claims, this session's messages · agents working here only</Text></Text></Box>
-        <Button key="close-board" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'board' })} />
+        <Button key="close-board" label="✕ Close" onPress={() => act({ type: 'closePane', pane: 'board' })} />
       </Box>
       {!b ? <Text dimColor>Reading the board…</Text> : b.error ? <Text color={BAD} wrap="wrap">Could not read the board: {one(b.error, 200)}</Text> : (
         <Box flexDirection="column">
@@ -265,11 +271,11 @@ export function drawDebug(el: any, t: { renders: number; renderGapsMs: number[];
     <Box key="debug" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
       <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
         <Box flexShrink={1} minWidth={0}><Text wrap="truncate-end"><Text color={ACCENT} bold>Debug</Text><Text dimColor>  ·  what the pane is doing (counters, read when drawn)</Text></Text></Box>
-        <Button key="close-debug" label="✕ Close" onPress={() => act({ type: 'toggleBlock', block: 'debug' })} />
+        <Button key="close-debug" label="✕ Close" onPress={() => act({ type: 'closePane', pane: 'debug' })} />
       </Box>
       <Text wrap="wrap">draws {t.renders} · last gaps ms {t.renderGapsMs.join(' ') || '–'}</Text>
       <Text wrap="wrap">jumps to the end asked for {t.programmatic} · one pending {String(state.wantEnd)} · polls {t.polls} · board reads {t.boardReads}</Text>
-      <Text dimColor wrap="wrap">The pane does not listen to your scrolling. While you scroll, "draws" should stay put.</Text>
+      <Text dimColor wrap="wrap">build {BUILD} · the pane does not listen to your scrolling; while you scroll, "draws" should stay put.</Text>
     </Box>
   )
 }
