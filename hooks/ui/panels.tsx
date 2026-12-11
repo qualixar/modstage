@@ -33,11 +33,14 @@ export type BoardView = {
   error?: string
 }
 
-/** Board agents this session did not start: the board is the folder's, telemetry is the session's own runs. */
+/** Agents on the folder's board that this session did not start and so does not count. The board is the folder's (every
+ *  agent that ever joined, for good); telemetry is this session's own runs. The bridge tags each row as this session's or
+ *  another's; orchestrator rows (`via: claude`) are not agents; a row quiet for a day is history, not news. */
 export type ElsewhereAgents = { count: number; done: number }
-export function elsewhereOf(b: BoardView | null, ownRunIds: string[], ownPeer: string): ElsewhereAgents {
-  const own = new Set(ownRunIds.map(id => id.replace(/^claude:/, '')))
-  const others = (b?.agents ?? []).filter(a => a.run_id !== ownPeer && !own.has(String(a.run_id)))
+export const ELSEWHERE_WINDOW_S = 24 * 3600
+export function elsewhereOf(agents: Array<Record<string, any>> | undefined, nowS = Date.now() / 1000): ElsewhereAgents {
+  const others = (agents ?? []).filter(a => a.session === 'another session' && a.via !== 'claude'
+    && nowS - Number(a.heartbeat ?? 0) <= ELSEWHERE_WINDOW_S)
   return { count: others.length, done: others.filter(a => String(a.state) === 'done').length }
 }
 
@@ -49,10 +52,11 @@ const ACCENT = '#D97757'
 const OK = '#5FD38D'
 const BAD = '#F7768E'
 
-/** Flip one block. Opening or closing Telemetry or Board releases the pane: it is no longer following the transcript's end. */
+/** Flip one block. Opening Telemetry or Board releases the pane: it stops following the transcript's end while the person reads. */
 export function toggleBlock(v: View, block: Block): { view: View; releasePane: boolean } {
   if (block === 'telemetry' || block === 'board') {
-    return { view: { ...v, open: v.open.includes(block) ? v.open.filter(b => b !== block) : [...v.open, block] }, releasePane: true }
+    const opening = !v.open.includes(block)
+    return { view: { ...v, open: opening ? [...v.open, block] : v.open.filter(b => b !== block) }, releasePane: opening }
   }
   return { view: { ...v, hide: v.hide.includes(block) ? v.hide.filter(b => b !== block) : [...v.hide, block] }, releasePane: false }
 }
@@ -102,9 +106,9 @@ export function drawTelemetry(el: any, runs: RunView[], columns = 120, elsewhere
     <Box key="telemetry" flexDirection="column" borderStyle="round" borderColor={LINE} paddingX={1}>
       <Text wrap="truncate-end"><Text color={ACCENT} bold>Telemetry</Text><Text dimColor>  ·  this session's runs, Claude subagents included</Text></Text>
       {elsewhere.count > 0 ? (
-        <Text key="tm-elsewhere" color={WARN} wrap="wrap">
+        <Text key="tm-elsewhere" dimColor wrap="wrap">
           {elsewhere.count} agent{elsewhere.count === 1 ? '' : 's'} on this folder's board {elsewhere.count === 1 ? 'is' : 'are'} not counted here
-          {elsewhere.done ? ` (${elsewhere.done} done)` : ''}: {elsewhere.count === 1 ? 'it was' : 'they were'} started by another session or by Antigravity, and a session only sees its own runs. Open Board to see them.
+          {elsewhere.done ? ` (${elsewhere.done} done)` : ''}: this session did not start {elsewhere.count === 1 ? 'it' : 'them'} (another session, an earlier bridge or Antigravity), and a session counts only its own runs. Open Board to see {elsewhere.count === 1 ? 'it' : 'them'}.
         </Text>
       ) : null}
       {t.runs === 0 ? <Text dimColor>No runs of this session yet: nothing to count.</Text> : (

@@ -6,6 +6,7 @@ import { refusedFolder } from '../hooks/register.tsx'
 import { drawComposer } from '../hooks/ui/native.tsx'
 import { DEFAULT_VIEW, filterEvents, toggleBlock } from '../hooks/ui/panels.tsx'
 import { drawHead } from '../hooks/ui/stage.tsx'
+import { headParts } from '../hooks/ui/head.ts'
 
 // Claude Code parity with the Antigravity panel (8 Dec 2026): sign-in status, Ask/Auto and folder in the launcher,
 // ↻ Models, Restart bridge, cache hit %, Close confirmation, a telemetry section, the board, stream filters, hide/show.
@@ -304,24 +305,45 @@ for (const surface of ['desktop', 'terminal'] as const) {
 
 // ---- 11 Dec 2026: telemetry that says why it is empty, counters that count every run, launcher and scroll ----
 
-test('totals: a run that errored or was interrupted is counted, not lost between the tiles', () => {
+test('totals: a run that errored is counted as failed; one the person stopped is finished', () => {
   const t = totals([run('a', { status: 'running' }), run('b', { status: 'idle' }), run('c', { status: 'done' }),
     run('d', { status: 'error' }), run('e', { status: 'interrupted' })] as any)
   expect(t.working).toBe(1)
-  expect(t.finished).toBe(2)
-  expect(t.failed).toBe(2)
+  expect(t.finished).toBe(3)   // idle, done, and the interrupted one (the person's own Stop)
+  expect(t.failed).toBe(1)
+})
+
+test('the head says how many finished runs failed, so a failed run is not passed off as a clean finish', () => {
+  const props = { runs: [run('a', { status: 'done' }), run('b', { status: 'error' })] as any, selected: 'a', feed: [], partial: '', age: 1, problem: '', home: '/home/test', canType: true }
+  const tiles = headParts(props as any, 600).flat().find((p: any) => p.key === 'hd-tiles') as any
+  expect(tiles.alt).toContain('2 finished (1 failed)')
+  expect(tiles.source).toContain('1 failed')   // and the tile itself says so, not only its alt text
+  const clean = headParts({ ...props, runs: [run('a', { status: 'done' })] } as any, 600).flat().find((p: any) => p.key === 'hd-tiles') as any
+  expect(clean.alt).not.toContain('failed')
 })
 
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`telemetry with no runs of this session names the board agents it does not count (${surface})`, async ($, on) => {
-    const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS }
+  test(`telemetry names only recent agents of other sessions, from the roster the bridge really sends (${surface})`, async ($, on) => {
+    const now = Date.now() / 1000
+    const row = (run_id: string, o: Record<string, unknown>) => ({ run_id, engine: 'codex', state: 'working', heartbeat: now - 10, joined: now - 100, via: 'bridge', label: '', doing: '', session: 'another session', ...o })
+    const b: Bridge = { runs: {}, decided: [], session: 'sess-A', agents: AGENTS, roster: [
+      row('ag1', { engine: 'antigravity', state: 'done', heartbeat: now - 60 }),                 // another surface, finished a minute ago: counted
+      row('cx1', {}),                                                                            // another session, working: counted
+      row('mine1', { state: 'done', session: 'this session', label: 'mine', doing: 'x' }),       // this session's own closed run: never "elsewhere"
+      row('claude-0123456789abcdef', { engine: 'claude', via: 'claude' }),                       // an orchestrator row, not an agent
+      row('old1', { engine: 'muse', state: 'done', heartbeat: now - 3 * 86400 }),                // three days old: history, not news
+    ] }
     fakeBridge(on, b)
     on('ui.open', () => ({ value: undefined }))
     await withPoll($)
     const ui: any = await pane($, surface, 80)
     await ui.press({ key: 'blk:telemetry' })
-    // the board (read-only, folder wide) lists one agent; this session owns no run, so nothing to count: say so
-    expect(await ui.find({ text: /1 agent on this folder's board is not counted here/ })).toBeTruthy()
+    expect(await ui.find({ text: /2 agents on this folder's board are not counted here \(1 done\)/ })).toBeTruthy()
+    // reading it for telemetry is a peek: the session does not join the board, and no inbox is read
+    const ops = (b.claude ?? []).map((c: any) => c.op)
+    expect(ops).toContain('board_peek')
+    expect(ops).not.toContain('board_read')
+    expect(ops).not.toContain('inbox')
     await ui.unmount()
   })
 
@@ -343,7 +365,9 @@ test('opening Telemetry or Board releases the pane from following the transcript
   const t = toggleBlock(DEFAULT_VIEW, 'telemetry')
   expect(t.view.open).toEqual(['telemetry'])
   expect(t.releasePane).toBe(true)   // new output must not drag the pane away from the section being read
-  expect(toggleBlock(t.view, 'telemetry').view.open).toEqual([])
+  const closed = toggleBlock(t.view, 'telemetry')
+  expect(closed.view.open).toEqual([])
+  expect(closed.releasePane).toBe(false)   // closing it hands the end of the transcript back
   expect(toggleBlock(DEFAULT_VIEW, 'board').releasePane).toBe(true)
   const h = toggleBlock(DEFAULT_VIEW, 'launcher')
   expect(h.view.hide).toEqual(['launcher'])

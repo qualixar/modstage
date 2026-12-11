@@ -138,8 +138,15 @@ class Gate:
         left = [(r["id"], r["status"]) for r in self.get("/runs", Ag)[1]["runs"]]
         self.check("together: closing the Claude run leaves the Antigravity run alone",
                    [i for i, _ in left] == [a] and left[0][1] not in ("done", "error", "interrupted"), left)
-        self.check("together: the Claude session joining again does not move the Antigravity scope", (self.session("claude-together") and ids(Ag)) == [a])
+        C2 = self.session("claude-together")
+        self.check("together: the Claude session joining again does not move the Antigravity scope", ids(Ag) == [a])
         self.check("together: Claude cannot dismiss the Antigravity run from history", self.req("POST", f"/history/{a}/dismiss", {}, C)[0] in (403, 404))
+        # the Antigravity run ends and is archived: its own panel keeps it as Completed, a Claude session never sees it
+        self.req("POST", f"/runs/{a}/close", {}, Ag)
+        in_agy = a in [r["id"] for r in self.get(f"/telemetry?workspace={ws}", Ag)[1]["runs"]]
+        in_claude = a in [r["id"] for r in self.get(f"/telemetry?workspace={ws}", C2)[1]["runs"]]
+        self.check("together: the archived Antigravity run stays in Antigravity's own telemetry (so the next check can fail)", in_agy)
+        self.check("together: the archived Antigravity run never reaches a Claude session's telemetry", not in_claude)
 
     def attacks(self) -> None:
         A, B = self.session("sess-A"), self.session("sess-B")

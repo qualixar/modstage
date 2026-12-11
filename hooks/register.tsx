@@ -369,13 +369,18 @@ function ensureTimer($: any): void {
   })
 }
 
+let refreshingAgents = false
 async function refreshAgents($: any): Promise<StageAgent[]> {
+  if (refreshingAgents) return (await read($, agents)) as StageAgent[]   // one fetch at a time: an empty list is asked for at every poll
+  refreshingAgents = true
   try {
     const d = await call($, 'GET', '/agents')
     await update($, agents, () => d.agents as StageAgent[])
     return d.agents as StageAgent[]
   } catch {
     return (await read($, agents)) as StageAgent[]
+  } finally {
+    refreshingAgents = false
   }
 }
 
@@ -478,14 +483,20 @@ let boardReading = false
 
 async function readBoard($: any): Promise<void> {
   const open = (await read($, view)) as View
-  // telemetry names the board's agents it does not count, so it reads the board too
-  if (boardReading || !(blockShown(open, 'board') || blockShown(open, 'telemetry'))) return
+  const full = blockShown(open, 'board')
+  // Telemetry alone only needs to know who else is on the board: a read-only peek that does not join it
+  if (boardReading || !(full || blockShown(open, 'telemetry'))) return
   boardReading = true
   try {
     const cwd = await $.session.cwd()
-    const b = await claudeBoard($, 'board_read', { cwd })
-    const mail = (await claudeBoard($, 'inbox', { cwd, peek: true })).messages as Array<Record<string, any>>
-    await update($, board, () => ({ workspace: b.workspace, agents: b.agents, claims: b.claims, log: b.log, mail }))
+    if (full) {
+      const b = await claudeBoard($, 'board_read', { cwd })
+      const mail = (await claudeBoard($, 'inbox', { cwd, peek: true })).messages as Array<Record<string, any>>
+      await update($, board, () => ({ workspace: b.workspace, agents: b.agents, claims: b.claims, log: b.log, mail }))
+    } else {
+      const b = await claudeBoard($, 'board_peek', { cwd })
+      await update($, board, () => ({ workspace: b.workspace, agents: b.agents }))
+    }
   } catch (err) {
     await update($, board, () => ({ error: String((err as Error).message ?? err) }))
   } finally {
@@ -554,10 +565,9 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
       case 'restartBridge': return await restartBridge($, a.confirmed)
       case 'cancelRestart': await update($, view, v => ({ ...v, confirmRestart: false })); return
       case 'toggleBlock': {
-        const got = toggleBlock((await read($, view)) as View, a.block)
-        await update($, view, () => got.view)
-        if (got.releasePane) {
-          // the section sits above the transcript: reading it must never be undone by new output pulling the pane to its end
+        await update($, view, v => toggleBlock(v, a.block).view)
+        // opening Telemetry or Board: the section sits above the transcript, so new output must not pull the pane to its end
+        if ((a.block === 'telemetry' || a.block === 'board') && blockShown((await read($, view)) as View, a.block)) {
           wantEnd = false
           await update($, following, () => false)
         }
@@ -1297,9 +1307,8 @@ export const register: Register = on => {
     ) : null
     const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow)
     const boardNow = (await read($, board)) as BoardView | null
-    const peer = ((await read($, sessionKey)) as { peer: string }).peer
     const telemetryEl = blockShown(v, 'telemetry')
-      ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow, allRuns.map(r => r.id), peer)) : null
+      ? drawTelemetry(els, allRuns as any, Number.isFinite(cols) && cols > 0 ? cols : 120, elsewhereOf(boardNow?.agents)) : null
     // the board is the session folder's: only runs working there can be messaged on it (the bridge refuses the others)
     const here = String((await $.session.cwd().catch(() => '')) ?? '').replace(/\/+$/, '')
     const boardEl = blockShown(v, 'board') ? drawBoard(els, boardNow,

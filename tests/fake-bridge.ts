@@ -5,7 +5,7 @@ import { mock } from 'claude-code/testing'
 // that session's runs and answers 404 for another session's run. Recorded calls carry the caller as `session`.
 
 export type Bridge = { runs: Record<string, any>; decided: any[]; session: string; toasts?: string[]; sent?: any[]; waits?: string[]
-  claude?: any[]; held?: any[]; mail?: any[]; down?: boolean; failDecide?: boolean; failSend?: boolean; inboxDown?: boolean; inboxGate?: Promise<unknown>; inboxCalls?: number; clock?: any; decideFault?: 'lost-reply' | 'error-after-apply' | 'refused'; started?: any[]; agents?: any[]; calls?: string[] }
+  claude?: any[]; held?: any[]; mail?: any[]; down?: boolean; failDecide?: boolean; failSend?: boolean; inboxDown?: boolean; inboxGate?: Promise<unknown>; inboxCalls?: number; clock?: any; decideFault?: 'lost-reply' | 'error-after-apply' | 'refused'; started?: any[]; agents?: any[]; calls?: string[]; roster?: any[] }
 
 export function fakeBridge(on: any, b: Bridge) {
   mock.env(on, { HOME: '/home/test' })
@@ -51,6 +51,7 @@ export function fakeBridge(on: any, b: Bridge) {
       b.claude = [...(b.claude ?? []), { op: parts[1], ...body, session: who }]
       if (parts[1] === 'edit_check') return reply(200, { held: (b.held ?? []).filter((h: any) => body.path.endsWith(h.path)) })
       if (parts[1] === 'inbox') return reply(200, { messages: b.mail ?? [] })
+      if (parts[1] === 'board_peek') return reply(200, { workspace: body.cwd, agents: b.roster ?? [] })
       if (parts[1] === 'board_read') return reply(200, { workspace: body.cwd, agents: [{ engine: 'codex', run_id: 'r1', state: 'working', doing: 'api.py' }], claims: b.held ?? [], log: [] })
       if (parts[1] === 'send') return reply(200, { message_id: 'm1' })
       return reply(200, {})

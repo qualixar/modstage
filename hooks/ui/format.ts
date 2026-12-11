@@ -33,8 +33,8 @@ export function totals(runs: RunView[]) {
   let working = 0, waiting = 0, finished = 0, failed = 0, usd = 0, priced = false
   for (const r of runs) {
     if (r.status === 'running' || r.status === 'starting') working++
-    else if (r.status === 'idle' || r.status === 'done') finished++
-    else if (r.status === 'error' || r.status === 'interrupted') failed++   // ended without finishing: counted, never lost
+    else if (r.status === 'error') failed++   // failed: counted, never lost between the tiles
+    else finished++   // idle, done, or stopped by the person (interrupted)
     waiting += r.pending?.length ?? 0
     if (r.usage.cost_usd != null) { usd += r.usage.cost_usd; priced = true }
   }

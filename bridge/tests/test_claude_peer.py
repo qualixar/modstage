@@ -120,6 +120,35 @@ class OtherSessionTest(unittest.TestCase):
         self.assertEqual(res["granted"], [])
         self.assertEqual(res["denied"][0]["holder"], self.theirs.id)
 
+class BoardPeekTest(unittest.TestCase):
+    """Telemetry only needs to know who is on the folder's board: reading it must not join it or create it."""
+
+    def setUp(self):
+        RUNS.clear()
+        self.run = make_run("codex")
+        self.run.owner = "7e1e0e07" * 8
+        self.woken = []
+
+    def tearDown(self):
+        RUNS.clear()
+
+    def peek(self, cwd, owner="7e1e0e07" * 8):
+        return claude_peer.perform("board_peek", {"cwd": cwd}, self.woken.append, owner)
+
+    def test_peek_on_a_folder_without_a_board_creates_nothing(self):
+        fresh = tempfile.mkdtemp()
+        self.assertEqual(self.peek(fresh)["agents"], [])
+        self.assertFalse((Path(fresh) / ".modstage").exists())
+
+    def test_peek_lists_agents_by_session_and_adds_no_claude_row(self):
+        board_api.perform("join", self.run, {}, self.woken.append)
+        got = self.peek(self.run.cwd)["agents"]
+        self.assertEqual([(a["run_id"], a["session"]) for a in got], [(self.run.id, "this session")])
+        other = self.peek(self.run.cwd, owner="0ther0ne" * 8)["agents"]
+        self.assertEqual([(a["run_id"], a["session"], a["doing"]) for a in other], [(self.run.id, "another session", "")])
+        self.assertEqual(claude_peer.peer_ids("7e1e0e07" * 8, self.run.cwd), set())   # the viewer never joined
+        self.assertNotIn(("claude-" + ("7e1e0e07" * 8)[:16]), [a["run_id"] for a in board_for(self.run.cwd).read(None)["agents"]])
+
 
 if __name__ == "__main__":
     unittest.main()

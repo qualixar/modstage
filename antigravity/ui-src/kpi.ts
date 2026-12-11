@@ -1,8 +1,7 @@
-// The four numbers in the top bar's tiles, from runs already classified (see classifyRun in utils.tsx).
-// A run that is not working is counted as finished: it completed, it is ready for the next message, or it failed.
-// None of the three may fall between the tiles.
-export type Kind = 'needs_you' | 'live' | 'open' | 'paused' | 'error' | 'completed';
-export type Classed = { isWorking: boolean; isNeedsYou: boolean; kind: Kind };
+// The numbers in the top bar's tiles, from runs already classified (classifyRun in classify.ts) plus their status.
+// A run that is not working and not waiting on you is finished: it completed, it is ready for the next message (idle or
+// paused by the person), or it failed. None of the three may fall between the tiles.
+export type Classed = { isWorking: boolean; isNeedsYou: boolean; isOpenCli: boolean; status: string };
 
 export interface Kpi {
   working: number;
@@ -13,7 +12,7 @@ export interface Kpi {
   finished: number;
   cliFinished: number;
   subFinished: number;
-  /** of the finished ones: CLI runs ready for the next message, and runs that failed */
+  /** of the finished ones: CLI runs ready for the next message, and runs that ended in an error */
   cliReady: number;
   failed: number;
 }
@@ -21,10 +20,10 @@ export interface Kpi {
 export function kpiCounts(cli: Classed[], subagents: Classed[]): Kpi {
   const cliWorking = cli.filter((c) => c.isWorking).length;
   const subWorking = subagents.filter((c) => c.isWorking).length;
-  // a run waiting on an approval is counted in NEEDS YOU, not twice
-  const idle = (c: Classed) => !c.isWorking && !c.isNeedsYou;
-  const cliFinished = cli.filter(idle).length;
-  const subFinished = subagents.filter(idle).length;
+  // a run waiting on an approval is NEEDS YOU, not also finished
+  const ended = (c: Classed) => !c.isWorking && !c.isNeedsYou;
+  const cliFinished = cli.filter(ended).length;
+  const subFinished = subagents.filter(ended).length;
   return {
     working: cliWorking + subWorking,
     cliWorking,
@@ -33,7 +32,7 @@ export function kpiCounts(cli: Classed[], subagents: Classed[]): Kpi {
     finished: cliFinished + subFinished,
     cliFinished,
     subFinished,
-    cliReady: cli.filter((c) => idle(c) && c.kind === 'open').length,
-    failed: [...cli, ...subagents].filter((c) => idle(c) && c.kind === 'error').length,
+    cliReady: cli.filter((c) => ended(c) && c.isOpenCli).length,
+    failed: [...cli, ...subagents].filter((c) => ended(c) && c.status === 'error').length,
   };
 }

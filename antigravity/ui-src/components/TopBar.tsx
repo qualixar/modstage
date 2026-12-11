@@ -46,7 +46,8 @@ export function TopBar({
   onToggleStats,
 }: TopBarProps): JSX.Element {
   const [confirmRestart, setConfirmRestart] = useState<boolean>(false);
-  const kpi = kpiCounts(scopedRuns.map(classifyRun), hostSubagents.map(classifyRun));
+  const classed = (r: RunSummary) => ({ ...classifyRun(r), status: r.status });
+  const kpi = kpiCounts(scopedRuns.map(classed), hostSubagents.map(classed));
   const { cliWorking, subWorking, working, cliReady, failed } = kpi;
   const needsYou = scopedInbox.length;
   const cliOpen = cliReady;
@@ -241,7 +242,7 @@ export function TopBar({
       {!statsHidden && (
         <div class="stats">
           <div class="stat st-work">
-            <div class="k"><span class={`dot ${working > 0 ? 'pulse' : ''}`} style="background:var(--run)" />RUNNING</div>
+            <div class="k"><span class={`dot ${working > 0 ? 'pulse' : ''}`} style="background:var(--run)" />WORKING</div>
             <div class="v">
               {working}
               {hostSubagents.length > 0 && working > 0 && (
@@ -261,7 +262,7 @@ export function TopBar({
               {completed}
               {(hostSubagents.length > 0 || cliReady > 0 || failed > 0) && (
                 <span class="muted mono" style="font-size:10px;font-weight:500;margin-left:5px">
-                  {cliCompleted} CLI · {subCompleted} sub{cliReady > 0 ? ` · ${cliReady} ready` : ''}{failed > 0 ? ` · ${failed} failed` : ''}
+                  {cliCompleted} CLI · {subCompleted} sub{cliReady + failed > 0 ? ` · incl. ${[cliReady > 0 ? `${cliReady} ready` : '', failed > 0 ? `${failed} failed` : ''].filter(Boolean).join(', ')}` : ''}
                 </span>
               )}
             </div>

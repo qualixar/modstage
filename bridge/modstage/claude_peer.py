@@ -20,7 +20,7 @@ from . import board_api
 from .board import all_boards, board_for
 
 # board operations a Claude session may perform on a folder's board
-OPS = ("board_read", "send", "claim", "release", "check_paths", "inbox", "board_post")
+OPS = ("board_read", "board_peek", "send", "claim", "release", "check_paths", "inbox", "board_post")
 
 
 def peer_id(owner: str) -> str:
@@ -69,9 +69,22 @@ def peer_ids(owner: str, cwd: str) -> set[str]:
         return {p.id for (o, c), p in _PEERS.items() if o == owner and c == os.path.realpath(cwd)}
 
 
+def peek_roster(owner: str, cwd: str) -> dict:
+    """Who is on this folder's board, as this session may see it. Read only: it never joins the board (no row for this
+    session, nothing for another surface's panel to list) and never creates a board in a folder that has none."""
+    cwd = os.path.realpath(os.path.expanduser(cwd))
+    if not owner:
+        raise ValueError("a registered Claude Code session is required")
+    if not os.path.isfile(os.path.join(cwd, ".modstage", "board.db")):
+        return {"workspace": cwd, "agents": []}
+    return {"workspace": cwd, "agents": board_for(cwd).read(owner)["agents"]}
+
+
 def perform(op: str, body: dict, wake: Callable, owner: str) -> dict:
     if op not in OPS:
         raise ValueError(f"Claude cannot perform board operation '{op}'; allowed: {', '.join(OPS)}")
+    if op == "board_peek":
+        return peek_roster(owner, str(body.get("cwd") or ""))
     peer = peer_for(owner, str(body.get("cwd") or ""))
     if op == "inbox" and body.get("peek"):
         return {"messages": board_for(peer.cwd).inbox(peer.id, mark_read=False, owner=owner)}

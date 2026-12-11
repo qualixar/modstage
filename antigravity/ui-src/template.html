@@ -77,6 +77,8 @@
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--tx) 20%, transparent); border: 2px solid transparent; background-clip: padding-box; border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 /* one scroller only: overflow-x:hidden on both html and body makes each a scroll container (nested, stuck wheel) */
+/* no height below is taken from the viewport (vh): the host resizes this frame to the page's height, so a min-height of
+   100vh (or calc(100vh - x) under other content) can only grow the page on each resize and never lets it shrink back */
 html { overflow-x: hidden; }
 body { overflow-x: clip; }
 html, body {
@@ -84,8 +86,8 @@ html, body {
   background: var(--bg); color: var(--tx); font-family: var(--font); font-size: 13px;
   line-height: 1.45; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
 }
-#root { min-height: 100vh; }
-.shell { display: flex; flex-direction: column; min-height: 100vh; width: 100%; max-width: 1600px; margin: 0 auto; padding: 8px 10px 12px; gap: 8px; }
+#root { min-height: 0; }
+.shell { display: flex; flex-direction: column; width: 100%; max-width: 1600px; margin: 0 auto; padding: 8px 10px 12px; gap: 8px; }
 .stage-layout { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
 .stage-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .stage-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
@@ -174,7 +176,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .state-tag.open { background: var(--ok-bg); color: var(--ok); }
 .state-tag.warn { background: var(--warn-bg); color: var(--warn); }
 .state-tag.bad { background: var(--bad-bg); color: var(--bad); }
-.runs-strip.completed-strip { max-height: 210px; overflow-y: auto; align-content: flex-start; padding-right: 2px; }
+.runs-strip.completed-strip { max-height: 210px; overflow-y: auto; overscroll-behavior: contain; align-content: flex-start; padding-right: 2px; }
 .run-chip.completed { opacity: .82; background: var(--bg); }
 .run-chip.completed:hover, .run-chip.completed.active { opacity: 1; }
 .run-chip.running-chip { border-color: var(--run); animation: runGlow 1.5s ease-in-out infinite; }
@@ -192,12 +194,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .ctx-seg { height: 100%; transition: width .25s ease; }
 .inbox-card { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .feed-wrap { display: flex; flex-direction: column; min-height: 280px; min-width: 0; flex-shrink: 0; }
-.feed-wrap.expanded { min-height: calc(100vh - 150px); flex: 1; }
-.feed { flex: 1; min-height: 220px; max-height: 440px; overflow-y: auto; resize: vertical; display: flex; flex-direction: column; gap: 5px; padding-right: 4px; }
+.feed-wrap.expanded { min-height: 520px; flex: 1; }
+.feed { flex: 1; min-height: 220px; max-height: 440px; overflow-y: auto; overscroll-behavior: contain; resize: vertical; display: flex; flex-direction: column; gap: 5px; padding-right: 4px; }
 .feed.sz-sm { min-height: 180px; max-height: 240px; }
 .feed.sz-md { min-height: 260px; max-height: 440px; }
 .feed.sz-lg { min-height: 420px; max-height: 680px; }
-.feed-wrap.expanded .feed { min-height: 62vh; max-height: none; }
+.feed-wrap.expanded .feed { min-height: 460px; max-height: none; }
 .ev { font-size: 12px; padding: 5px 8px; border-radius: 7px; background: var(--bg3); border-left: 3px solid var(--bd); min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .ev-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .ev-ts { font-family: var(--mono); font-size: 10px; color: var(--tx3); flex-shrink: 0; }
@@ -239,8 +241,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
     align-items: start;
     gap: 10px;
   }
-  .stage-layout:not(.expanded) .stage-main .feed-wrap { min-height: calc(100vh - 210px); }
-  .stage-layout:not(.expanded) .stage-main .feed.sz-md { max-height: calc(100vh - 340px); }
+  .stage-layout:not(.expanded) .stage-main .feed-wrap { min-height: 420px; }
+  .stage-layout:not(.expanded) .stage-main .feed.sz-md { max-height: 560px; }
 }
 @media (max-width: 540px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

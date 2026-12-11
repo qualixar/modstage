@@ -6,12 +6,13 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
-- **Telemetry that says why it is empty (Claude Code panel).** A session only ever sees runs it started, while the Board lists every agent in the folder, so Telemetry could read "0 runs" next to a busy Board. Telemetry now names the Board agents it does not count (started by another session or by Antigravity) and points to Board; it reads the board for that. Ownership is unchanged.
-- **Counters:** runs that ended in an error or were interrupted are counted in FINISHED (the alt text adds "(N failed)"), instead of appearing in no tile.
+- **Telemetry that says why it is empty (Claude Code panel).** A session only ever sees runs it started, while the Board lists every agent that ever joined the folder, so Telemetry could read "0 runs" next to a busy Board. Telemetry now adds one quiet line naming the agents of other sessions (or Antigravity) that were active on the folder's board in the last 24 hours and are not counted. It reads the roster with a new read-only `board_peek` operation: opening Telemetry no longer joins the board, writes the folder's `.modstage` files, or adds a row the Antigravity panel would list. Ownership is unchanged.
+- **Counters:** a run that failed is counted in FINISHED instead of appearing in no tile (the tile and its alt text say "N failed"); a run the person stopped counts as finished, as Antigravity already showed it ("Paused · Ready to reply").
 - **Launcher:** an empty agent list at start is asked for again on the next poll, not a minute later.
-- **Scrolling (Claude Code panel):** opening Telemetry or Board stops the pane following the transcript's end, so new output no longer pulls it away.
-- **Antigravity tiles:** the COMPLETED tile is now FINISHED and counts every run that is not working or waiting on you: completed, ready for the next message, and failed. Runs that were ready or had failed appeared in no tile before. The breakdown line adds "N ready" and "N failed".
-- **Scrolling (Antigravity panel):** `overflow-x: hidden` on both `html` and `body` made two nested scroll containers; only `html` scrolls now.
+- **Scrolling (Claude Code panel):** opening Telemetry or Board stops the pane following the transcript's end, so new output no longer pulls it away; closing the section hands following back.
+- **Scrolling (Antigravity panel):** `overflow-x: hidden` on both `html` and `body` made two nested scroll containers (now only `html`); no height is taken from the viewport any more (`100vh` floors made the frame, which the host sizes to the page, grow on each resize and never shrink); the inner scrollers no longer pass their wheel on to the page at their ends.
+- **Antigravity tiles:** RUNNING is WORKING and COMPLETED is FINISHED, as in the Claude Code panel. FINISHED counts every run that is not working or waiting on you: completed, ready for the next message (idle or paused), and failed; the line under it says how many of those are ready or failed. The classification moved to `classify.ts` and the counting to `kpi.ts`, both tested with the panel's real `classifyRun`.
+- **Both surfaces together:** `scripts/isolation-gate.py` now runs a Claude Code session and an Antigravity window against one bridge and one folder (own runs only, telemetry never counts the other surface, shared board without the other's words, no cross-close, no cross-dismiss, archived runs stay on their surface).
 
 ### Added
 
