@@ -1,0 +1,6 @@
+{
+  "name": "scrolltest",
+  "owner": { "name": "Qualixar" },
+  "plugins": [{ "name": "scrolltest", "source": "./", "description": "Minimal pane scroll test" }],
+  "description": "Minimal pane scroll test"
+}

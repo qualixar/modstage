@@ -1,0 +1,10 @@
+{
+  "name": "scrolltest",
+  "version": "0.0.1",
+  "description": "Minimal Claude Code mod to test pane scrolling on the desktop (no ModStage code)",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Varun Pratap Bhardwaj"
+  }
+}
