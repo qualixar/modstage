@@ -10,6 +10,7 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 - **Counters:** runs that ended in an error or were interrupted are counted in FINISHED (the alt text adds "(N failed)"), instead of appearing in no tile.
 - **Launcher:** an empty agent list at start is asked for again on the next poll, not a minute later.
 - **Scrolling (Claude Code panel):** opening Telemetry or Board stops the pane following the transcript's end, so new output no longer pulls it away.
+- **Antigravity tiles:** the COMPLETED tile is now FINISHED and counts every run that is not working or waiting on you: completed, ready for the next message, and failed. Runs that were ready or had failed appeared in no tile before. The breakdown line adds "N ready" and "N failed".
 - **Scrolling (Antigravity panel):** `overflow-x: hidden` on both `html` and `body` made two nested scroll containers; only `html` scrolls now.
 
 ### Added

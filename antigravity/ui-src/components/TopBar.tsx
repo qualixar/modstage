@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import type { PendingApproval, RunSummary, StatePayload, TabId } from '../types';
 import { classifyRun, LogoMark } from '../utils';
+import { kpiCounts } from '../kpi';
 
 interface TopBarProps {
   tab: TabId;
@@ -45,17 +46,13 @@ export function TopBar({
   onToggleStats,
 }: TopBarProps): JSX.Element {
   const [confirmRestart, setConfirmRestart] = useState<boolean>(false);
-  const cliWorking = scopedRuns.filter((r) => classifyRun(r).isWorking).length;
-  const subWorking = hostSubagents.filter((r) => classifyRun(r).isWorking).length;
-  const working = cliWorking + subWorking;
+  const kpi = kpiCounts(scopedRuns.map(classifyRun), hostSubagents.map(classifyRun));
+  const { cliWorking, subWorking, working, cliReady, failed } = kpi;
   const needsYou = scopedInbox.length;
-  const cliOpen = scopedRuns.filter((r) => {
-    const c = classifyRun(r);
-    return !c.isCompleted && !c.isWorking;
-  }).length;
-  const cliCompleted = scopedRuns.filter((r) => classifyRun(r).isCompleted).length;
-  const subCompleted = hostSubagents.filter((s) => classifyRun(s).isCompleted).length;
-  const completed = cliCompleted + subCompleted;
+  const cliOpen = cliReady;
+  const cliCompleted = kpi.cliFinished;
+  const subCompleted = kpi.subFinished;
+  const completed = kpi.finished;
   const knownCosts = scopedRuns.map((r) => r.usage?.cost_usd).filter((c): c is number => c != null);
   const scopeCost = knownCosts.length ? knownCosts.reduce((a, b) => a + b, 0) : null;
   const costComplete = scopedRuns.length > 0 && knownCosts.length === scopedRuns.length;
@@ -71,8 +68,9 @@ export function TopBar({
   if (activeTotal > 0 && working > 0 && cliOpen > 0) {
     pillParts.push(`${cliOpen} ready`);
   }
-  if (completed > 0) {
-    pillParts.push(`${completed} done`);
+  // the pill already says "ready" for runs waiting on the next message, so "done" is the rest of the finished ones
+  if (completed - cliOpen > 0) {
+    pillParts.push(`${completed - cliOpen} done`);
   }
   pillParts.push(`${ageS}s`);
 
@@ -258,12 +256,12 @@ export function TopBar({
             <div class="v">{needsYou}</div>
           </div>
           <div class="stat st-done">
-            <div class="k"><span class="dot" style="background:var(--ok)" />COMPLETED</div>
+            <div class="k"><span class="dot" style="background:var(--ok)" />FINISHED</div>
             <div class="v">
               {completed}
-              {hostSubagents.length > 0 && (
+              {(hostSubagents.length > 0 || cliReady > 0 || failed > 0) && (
                 <span class="muted mono" style="font-size:10px;font-weight:500;margin-left:5px">
-                  {cliCompleted} CLI · {subCompleted} sub
+                  {cliCompleted} CLI · {subCompleted} sub{cliReady > 0 ? ` · ${cliReady} ready` : ''}{failed > 0 ? ` · ${failed} failed` : ''}
                 </span>
               )}
             </div>
