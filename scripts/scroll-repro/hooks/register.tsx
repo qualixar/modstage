@@ -12,6 +12,11 @@ let draws = 0
 const face = (c: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="16" fill="none" stroke="${c}" stroke-width="2"/><circle cx="32" cy="32" r="14" fill="${c}"/></svg>`
 
 export const register: Register = on => {
+  // opens by itself in every new session, so it needs no command
+  on('session.start', async ($, e, next) => {
+    await $.ui.open({ id: PANE, title: 'Scroll test' }).catch(() => undefined)
+    return next(e)
+  })
   on('command.run', { command: 'scrolltest' }, async $ => {
     await $.ui.open({ id: PANE, title: 'Scroll test' })
     return { text: 'Scroll test opened.' }
