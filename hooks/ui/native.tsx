@@ -65,7 +65,7 @@ const asValue = (d: string): { value: string } => ({ value: d })
 
 /** How the cards are drawn: on the desktop (`desktop`) their title rows are vector pictures `px` wide and the engine's own
  *  text box (which already carries its Send button) is left alone; in the terminal everything is text. */
-export type Look = { desktop: boolean; px: number }
+export type Look = { desktop: boolean; px: number; noFocus?: boolean }   // noFocus: never take the keyboard by itself (desktop)
 const TERMINAL: Look = { desktop: false, px: 0 }
 
 /** A card's title row: the vector one on the desktop, the given text elsewhere. */
@@ -270,7 +270,7 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
           {canType && Input ? (
             <Box key={`taskbox:${agent.id}`} flexDirection="column">
               <Box flexDirection="row"><Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Input key={`launch-task:${agent.id}`} rows={look.desktop ? 1 : TASK_ROWS} submitLabel="Start" {...(look.desktop ? {} : { autoFocus: true })}
+                <Input key={`launch-task:${agent.id}`} rows={look.desktop ? 1 : TASK_ROWS} submitLabel="Start" {...(look.desktop || look.noFocus ? {} : { autoFocus: true })}
                   placeholder={look.desktop ? `Describe the task for ${agent.name}…` : `What should ${agent.name} do? Describe it, or paste what it needs to know.`}
                   {...asValue(draftOf(`launch:${agent.id}`))} onInput={(v: string) => setDraft(`launch:${agent.id}`, v)}
                   onSubmit={(v: string) => submit(agent, v)} />

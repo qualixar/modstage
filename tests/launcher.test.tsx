@@ -116,7 +116,7 @@ test('on the desktop every agent is a one-line button with its name, no picture,
   // no robot pictures in the picker: Claude Code counts a picture as a few rows and drew it far taller, so the pane could
   // not be scrolled once one was on screen (Varun: "make the robots small, very small")
   for (const name of ['Codex', 'Grok', 'Kimi, not installed']) expect(alts).not.toContain(name)
-  expect(alts.some(a => /^Start an agent/.test(a))).toBe(true)          // the card's title row
+  expect(await ui.find({ text: /Start an agent/ })).toBeTruthy()          // the card's title row, as text
   for (const x of (await ui.findAll({ type: 'Svg' })) as any[]) expect(x.props.isInteractive).toBeUndefined()
   expect(await ui.find({ key: 'pick:codex' })).toBeTruthy()
   await ui.unmount()

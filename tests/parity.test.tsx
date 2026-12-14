@@ -187,14 +187,13 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.input({ key: 'stream-search', text: 'pytest' })
     expect(await ui.find({ text: /Finished the api/ })).toBeUndefined()
 
-    // the stat tiles: on the desktop one of the head's pictures (its alt says what it counts)
+    // the stat tiles: on the desktop a row of text cards (no pictures since Claude Code 2.1.345)
     if (surface === 'desktop') {
-      const alts = async () => ((await ui.findAll({ type: 'Svg' })) as any[]).map(n => String(n.props.alt))
-      const tiles = async () => (await alts()).some(a => /waiting on you, \d+ finished/.test(a))
+      const tiles = async () => Boolean(await ui.find({ key: 'tiles' }))
       expect(await tiles()).toBe(true)
       await ui.press({ key: 'blk:tiles' })
       expect(await tiles()).toBe(false)
-      expect((await alts()).some(a => a.startsWith('ModStage:'))).toBe(true)   // only the tiles go
+      expect(await ui.find({ key: 'head' })).toBeTruthy()   // only the tiles go
       await ui.press({ key: 'blk:tiles' })
       expect(await tiles()).toBe(true)
     }
@@ -621,23 +620,6 @@ test('the main pane keeps its layout width when the scrollbar comes and goes (10
   await at(100)
   const narrow = await at(97)
   expect(await at(100)).toBe(narrow)
-})
-
-// "When I scroll down, it just comes up again to the same place": the engine bounds the scroll from its own row count,
-// and the desktop draws ModStage's pictures far taller than the rows it counts for them. With less than a screen counted,
-// every scroll down is answered with the top. On the desktop the pane ends with at least one screen of room.
-test('on the desktop the pane ends with at least a screen of room, and Debug shows the scroll the engine reported', async ($, on) => {
-  const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
-  fakeBridge(on, b)
-  await seed($, on)
-  const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage',
-    props: { bodyColumns: 100, scroll: { offset: 7, bodyRows: 50 } } as any, viewport: { columns: 110, rows: 80 } })
-  expect(Number((await ui.find({ key: 'end-pad' }))?.props?.height)).toBe(50)
-  await ui.press({ key: 'pane:debug' })
-  const dbg = await side($, 'desktop', 'debug')
-  expect(await dbg.find({ text: /scroll reported 7\/50/ })).toBeTruthy()
-  await dbg.unmount()
-  await ui.unmount()
 })
 
 test('the room left at the end of the pane grows with what is open, and has a ceiling', () => {

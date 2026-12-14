@@ -228,6 +228,12 @@ async function rememberSession($: any, e: any, next: any) {
 const askedBefore = new Set<string>()
 
 let lastSeq = 0
+/** The elements a pane may use. On the desktop, no pictures: with Claude Code 2.1.345 a pane holding pictures jumps back
+ *  while the person scrolls (a plain test mod scrolled perfectly with text rows and text boxes, and jumped as soon as a row
+ *  of pictures was added). Without Svg and Client the panes draw the text forms the terminal already uses. */
+function textOnly(els: any, e: any): any {
+  return (e?.surface ?? 'desktop') === 'desktop' ? { ...els, Svg: undefined, Client: undefined, Image: undefined } : els
+}
 let polling = false
 // the widths the panes were last laid out at (see stableCols)
 let mainCols = 0
@@ -1284,7 +1290,7 @@ export const register: Register = on => {
   // main pane, which made it tall and mixed, and the main pane could no longer be scrolled (it scrolled well until 0.0.20).
   on('ui.render', { component: 'Pane', requestId: PANE_ID.telemetry }, async ($, e) => {
     paneSeenAt.telemetry = Date.now()
-    const els: any = $.ui.resolve(e)
+    const els: any = textOnly($.ui.resolve(e), e)
     const { Box } = els
     const { all } = await allRunsOf($)
     const cols = telemetryCols = stableCols(telemetryCols, Number((e.props as any).bodyColumns))
@@ -1294,7 +1300,7 @@ export const register: Register = on => {
   })
   on('ui.render', { component: 'Pane', requestId: PANE_ID.board }, async ($, e) => {
     paneSeenAt.board = Date.now()
-    const els: any = $.ui.resolve(e)
+    const els: any = textOnly($.ui.resolve(e), e)
     const { Box } = els
     const { bridgeRuns } = await allRunsOf($)
     const v = (await read($, view)) as View
@@ -1306,7 +1312,7 @@ export const register: Register = on => {
   })
   on('ui.render', { component: 'Pane', requestId: PANE_ID.debug }, async ($, e) => {
     paneSeenAt.debug = Date.now()
-    const els: any = $.ui.resolve(e)
+    const els: any = textOnly($.ui.resolve(e), e)
     const { Box } = els
     const act = (a: AnyAction) => void perform($, a)
     return <Box flexDirection="column" rowGap={1}>{drawDebug(els, trace, { wantEnd }, act)}</Box>
@@ -1315,7 +1321,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     noteRender(trace, Date.now())
     await setup($)
-    const els: any = $.ui.resolve(e)
+    const els: any = textOnly($.ui.resolve(e), e)
     const { Box, Text } = els
     const seen = await read($, updatedAt)
     const bridgeRuns = (await read($, runs)) as RunSummary[]
@@ -1354,7 +1360,7 @@ export const register: Register = on => {
       if (trace.scrolls[trace.scrolls.length - 1] !== said) trace.scrolls = [...trace.scrolls, said].slice(-12)
     }
     const px = els.Svg && (e as any).surface !== 'terminal' ? widthFor(cols > 2 ? cols - 2 : undefined) : undefined
-    const look = { desktop: !!px, px: px ?? 0 } // a card's inside is about as wide as the head: the pane less its border and padding
+    const look = { desktop: !!px, px: px ?? 0, noFocus: e.surface === 'desktop' } // a card's inside is about as wide as the head: the pane less its border and padding
     const pressedNow = (await read($, pressed)) as Record<string, 'busy' | 'done'>
     const inboxEl = drawInbox(els, pending, colours, act, pressedNow, (await read($, answered)) as Answered, look)
     const launcherEl = blockShown(v, 'launcher') ? (
@@ -1371,7 +1377,8 @@ export const register: Register = on => {
     // frame clock). Terminal: a small Client animates the text head; the tabs and the transcript are ordinary pane
     // content, so the engine scrolls the whole pane with the wheel, arrows and Page keys.
     const animated = !px && env.useClient && els.Client && !clientFault
-    paneClock = clockWanted(Boolean(animated), Boolean(px))
+    // no redraw clock on the desktop either: the text spinner would redraw the pane four times a second
+    paneClock = e.surface !== 'desktop' && clockWanted(Boolean(animated), Boolean(px))
     const n = animated || px ? 4 : await read($, tick) // 4 = the resting spinner glyph
     let head: any
     if (animated) {
@@ -1387,7 +1394,7 @@ export const register: Register = on => {
     const filterEl = run && streamOn ? drawFilter(els, v, events.length, visible.length, canType, act) : null
     const transcript = run && streamOn ? drawTranscript(els, {
       run: run as any, feed: visible, partial: narrowed ? '' : props.partial, open: new Set((await read($, openRows)) as string[]),
-      shown: (await read($, shown)) as number, colour, spin: '✻', newestFirst: look.desktop,
+      shown: (await read($, shown)) as number, colour, spin: '✻',
     }, act) : null
     return (
       <Box flexDirection="column" rowGap={1}>
@@ -1397,12 +1404,11 @@ export const register: Register = on => {
         {launcherEl}
         {clientFault ? <Text dimColor wrap="truncate-end">animated view off ({clientFault}); drawing from the plugin instead</Text> : null}
         {drawTabs(els, props, n, act)}
-        {look.desktop ? bottom : null}
         {filterEl}
         {transcript}
-        {look.desktop ? null : bottom}
+        {bottom}
         <Text key="qualixar-footer" dimColor wrap="truncate-end">Qualixar ModStage · AI Reliability Engineering · © 2026 Varun Pratap Bhardwaj (MIT) · {BUILD}</Text>
-        <Box key="end-pad" height={Math.max(endPadRows({ sections: 0, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') }), look.desktop ? screenRows : 0)} />
+        <Box key="end-pad" height={(endPadRows({ sections: 0, launcher: blockShown(v, 'launcher'), stream: blockShown(v, 'stream') }))} />
       </Box>
     )
   })

@@ -16,11 +16,8 @@ test('no picture in the panel is drawn in a frame, so nothing under the pointer 
   on('ui.open', () => ({ value: undefined }))
   await $.tool.call({ tool: 'mcp__modstage__stage_start', engine: 'codex', prompt: 'x' } as any)
   const ui: any = await $.ui.mount({ plugin: 'modstage', surface: 'desktop', component: 'Pane', requestId: 'modstage', props: {} as any, viewport: { columns: 120, rows: 40 } })
+  // since Claude Code 2.1.345 the desktop pane draws no pictures at all (a pane holding pictures jumps back while scrolled)
   const pictures: any[] = await ui.findAll({ type: 'Svg' })
-  expect(pictures.length).toBeGreaterThanOrEqual(4)           // header, tiles, the mark, the run card (and the card titles)
-  for (const p of pictures) {
-    expect(p.props.isInteractive).toBeUndefined()
-    expect(p.props.alt).toBeTruthy()
-  }
+  expect(pictures).toEqual([])
   await ui.unmount()
 })
