@@ -2,27 +2,28 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
-## Unreleased
+## 0.1.2 - 2026-12-15
 
 ### Fixed
 
-- **Telemetry, Board and Debug are tabs, as in the Antigravity panel.** They had become cards inside the main pane, and from the parity release on the main pane could not be scrolled reliably (it scrolled well until 0.0.20). Each now opens in a pane of its own, a tab beside the main one (the tool row's **Telemetry ↗**, **Board ↗**, **Debug ↗**), with its own ✕ Close; the main pane is back to the head, tool row, launcher, tabs, stream and message box. A side pane's data is read only while it is open.
-- **The pane no longer listens to scrolling.** A recording made with the Debug section showed the pane drawn about 12 times a second, once per scroll event (draws 640 to 1055 against scroll events 756 to 1282), with the offset jumping back mid-gesture, while the plugin itself asked for no scrolls. The scroll handler and the standing "follow" mode are gone; the pane jumps to the transcript's end once, when the person starts or picks a run, sends a message or presses **↓ Latest**. The poll writes nothing when nothing changed, the board is compared without heartbeat times (reading it moves this session's own heartbeat), and the 250 ms redraw clock runs only for the terminal's text spinner.
-- **The pane could not be scrolled to its end** (the launcher's task box and Start button were below the edge). It now ends with blank room (10 rows, +8 launcher, +4 stream).
-- **The footer and Debug name the build** (`text-panes-1`), so a screen recording says which code was running.
-- **Launcher and stream close from inside their own card** (✕ Close, ✕ Hide stream), as Telemetry and Board do.
-- **Every block closes.** **Hide stream / Show stream** in the tool row, next to Hide launcher and Hide stats; Telemetry, Board and Debug close from inside their own pane.
-- **Root cause of the desktop scroll jump found: pictures.** On Claude Code 2.1.345 a plugin pane holding pictures (Svg) jumps back while the person scrolls; a plain test mod (`scripts/scroll-repro`) with text rows and text boxes scrolled perfectly and jumped as soon as a row of pictures was added, and scrolled again once they were removed (Varun, 14 Dec). The desktop panes now draw no pictures: the head, stat tiles and card titles use the text forms the terminal already uses. Text boxes never take the keyboard by themselves on the desktop. The workarounds below (message box on top, newest-first log, a screen of end room) are dropped.
-- (Dropped in text-panes-1.) **On the desktop, everything you use is at the top of the pane.** Claude Code 2.1.345's plugin panel sends the pane back to its top while you scroll or type (ModStage 0.0.20 does it on that version too). The selected run's message box now sits right under the run tabs, and its log is newest first, so typing and reading the latest output need no scrolling. The terminal keeps the old order.
-- **ModStage never scrolls its own pane any more.** While a mod's own scroll stands, Claude Code answers the person's scroll with the mod's position, so once a click (a run's tab, Start, ↓ Latest) or a new approval had made ModStage jump the pane, every scroll down was sent back up. The jumps and ↓ Latest are gone; only the person scrolls. A check in the bridge tests keeps any `$.ui.scroll` call out of the mod.
-- **The agent picker is plain one-line buttons** (no robot pictures), and the picked agent's task box opens right under them again; the separate Start tab is gone.
-- **Scrolling down snapped back to the top.** Claude Code's engine bounds a pane's scroll from its own count of rows, and the desktop draws ModStage's pictures far taller than the rows it counts for them; with less than a screen counted, every scroll down was answered with the top. On the desktop the pane now ends with at least one screen of room. Debug shows the scroll offsets the engine reported.
-- **The pane flickered hard while scrolling in Claude Code's plugin panel** (Claude Code 2.1.345; ModStage 0.0.20 does it too, so it came with the host). The panel narrows by a few columns when its scrollbar shows, and ModStage sized its pictures and Telemetry layout from that width: the narrower layout wrapped differently, the scrollbar went, the panel widened, and round again. A swing of up to 4 columns now keeps the narrower width, so both states draw the same. Debug lists the widths the host reported.
-- (Dropped in side-panes-7.) **On the desktop, picking an agent opens a Start tab.** The picked agent's form (model, effort, Ask/Auto, folder, task box) now opens at the top of a tab of its own, as Telemetry and Board do; the main pane keeps only the robots. With the form inside the main pane, the pane flickered while scrolling and never reached the task box, so no agent could be started. Start or Cancel closes the tab. The terminal is unchanged.
-- **Picking an agent froze the pane on the desktop.** Picking any agent (Hermes, Claude, MiniMax…) gave its task box the keyboard and started the picked robot's animations; from then on the pane flickered and would not scroll. On the desktop the task box no longer takes focus by itself (click into it to type), and a picked robot stays still: the coloured ring and ● show the pick.
-- **The Board no longer lists Claude sessions that ended long ago as "working".** Their rows stay in the board file for good; other Claude sessions quiet for over 10 minutes are folded into one line ("N Claude sessions not seen for a while are hidden").
-- **Debug counts presses** ("presses N · last pickAgent"), so a recording shows whether a click reached the plugin.
-- **Telemetry fits any width.** A narrow pane gets two lines per agent instead of a table with cut-off columns. Claude Code's own subagents show "–" for tokens instead of a misleading 0 (Claude Code gives mods no token counts for them) and no longer pull the cache hit and spend down.
+- **The pane scrolls again on the Claude Code desktop.** On Claude Code 2.1.345 a plugin pane that holds pictures jumps back while you scroll it. A separate test mod with no ModStage code (`scripts/scroll-repro`) scrolled well with text rows and text boxes, jumped once a row of pictures was added, and scrolled again once they were removed. ModStage 0.0.20 jumps on that version too. ModStage's desktop panes now draw no pictures.
+- **Other causes of redraws and jumps removed on the way:** the pane no longer listens to scrolling, never scrolls itself, writes nothing when a poll brings nothing new, ignores width changes the size of a scrollbar, and ends with some blank room. On the desktop the task box no longer takes the keyboard by itself.
+- **The Board no longer lists long-gone Claude sessions as "working".** Other Claude sessions quiet for over 10 minutes are folded into one line.
+- **Telemetry fits any width.** A narrow pane gets two lines per agent instead of cut-off columns. Claude Code's own subagents show "–" for tokens instead of a misleading 0, because Claude Code gives mods no token counts for them, and they no longer pull the cache hit and spend down.
+
+### Changed
+
+- **Text look on the Claude Code desktop.** The logo, the robots and the drawn tiles and card titles are replaced by the text forms the terminal already uses. The agent picker is a row of plain buttons, with the task box under it.
+- **Telemetry, Board and Debug open in tabs of their own** beside the main pane, each with its own ✕ Close. Their data is read only while they are in use.
+- **The launcher and the stream can be hidden and shown** from the tool row, and closed from their own card.
+
+### Added
+
+- **Debug tab:** counters for draws, presses, polls, reported widths and scroll positions, for bug reports. The footer names the version that is running.
+
+### Removed
+
+- **↓ Latest**, and the automatic jumps to new output and to a new approval. A new approval still raises a toast and shows at the top of the pane.
 
 ## 0.1.1 - 2026-12-11
 
