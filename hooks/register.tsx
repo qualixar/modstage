@@ -63,8 +63,9 @@ let clientFault = ''
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 const RUNNING = new Set(['running', 'starting'])
 const FALLBACK_ENGINES = ['codex', 'muse', 'grok', 'antigravity', 'kimi', 'qwen', 'opencode', 'hermes']
-// bridge engines that run a headless print CLI: in "ask" they cannot prompt, so what needs permission is refused
-export const HEADLESS_ASK = new Set(['claude', 'qoder'])
+// bridge engines that run a headless print CLI that cannot ask: in "ask" what needs permission is refused.
+// The claude engine is not one of them: its permission requests reach Needs you (--permission-prompt-tool, issue #23).
+export const HEADLESS_ASK = new Set(['qoder'])
 // the binary the guard sees -> the engine id stage_start takes
 const ENGINE_ID: Record<string, string> = { agy: 'antigravity', qodercli: 'qoder' }
 
@@ -876,9 +877,13 @@ export const startDescription = (ids: string[]) =>
   `Runs ask the user before risky actions (autonomy "ask", the default); use "auto" only when the user asked for unattended runs. ` +
   `Antigravity (headless agy) cannot ask: in "ask" it is read-only (web pages, web search, files in its cwd) and refuses writes, ` +
   `shell commands and files outside cwd, ending the turn blocked; for those, start it with autonomy "auto", ideally in an isolated folder. ` +
+  (ids.includes('claude')
+    ? `claude here is its headless print CLI (claude -p), a separate process from this session's own subagents (the Agent tool); ` +
+      `in "ask" each action that needs permission waits for the user in Needs you, like any other agent. `
+    : '') +
   (ids.some(id => HEADLESS_ASK.has(id))
     ? `${ids.filter(id => HEADLESS_ASK.has(id)).join(' and ')} here ${ids.filter(id => HEADLESS_ASK.has(id)).length > 1 ? 'are their' : 'is its'} headless print CLI ` +
-      `(claude -p / qodercli -p), a separate process from this session's own subagents (the Agent tool); in "ask" it cannot prompt, ` +
+      `(qodercli -p); in "ask" it cannot prompt, ` +
       `so anything that needs permission is refused and listed when the turn ends: use "auto" when it must edit files or run commands. `
     : '') +
   `Pass owns (file paths or globs) when several agents share a folder, so each knows its files. ` +

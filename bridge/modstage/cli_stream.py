@@ -18,7 +18,11 @@ from .coordination import agent_env, brief, mcp_server
 from .detail import args_detail, clip, edit_detail
 from .images import NoImages
 from .registry import argv
-from .run import Run
+from .run import APPROVAL_TIMEOUT_S, Run
+
+# the ModStage MCP tool `claude -p --permission-prompt-tool` sends its permission requests to (see mcp_stdio)
+PERMISSION_TOOL = "mcp__modstage__permission_prompt"
+EDIT_TOOLS = ("edit", "write", "replace", "create")
 
 
 def _short(value, limit: int = 300) -> str:
@@ -50,6 +54,10 @@ class CliStreamAdapter:
         self._stderr_tail: deque[str] = deque(maxlen=5)
         self._seen_msg_ids: set[str] = set()
         self._turn_base: dict[str, float] = {"input": 0, "cached": 0, "output": 0, "cost": 0.0}
+        # permission requests waiting on the person (released as denied when the turn or the run ends)
+        self._asking: set[threading.Event] = set()
+        # what the person allowed for the rest of this run ("Allow for this run")
+        self._allowed_for_run: set[str] = set()
 
     def start(self) -> None:
         if self.run.start_images:
@@ -75,10 +83,12 @@ class CliStreamAdapter:
                 return "nothing running"
             self.cancelling = True
             self.proc.terminate()
+        self._release_asks()
         return "stopped"
 
     def close(self) -> None:
         self.closed = True
+        self._release_asks()
         with self._lock:
             proc = self.proc
             cfg_path = self._mcp_cfg_path
@@ -99,7 +109,10 @@ class CliStreamAdapter:
         with self._lock:
             if self._mcp_cfg_path and os.path.exists(self._mcp_cfg_path):
                 return self._mcp_cfg_path
-            mcp = mcp_server(self.run)
+            mcp = mcp_server(self.run, permission_prompt=self._asks_through_modstage())
+            if self._asks_through_modstage():
+                # a permission request waits on a person: never let the CLI give up on it first
+                mcp["timeout"] = int((APPROVAL_TIMEOUT_S + 60) * 1000)
             fd, path = tempfile.mkstemp(prefix="modstage-mcp-", suffix=".json")
             try:
                 os.chmod(path, 0o600)
@@ -121,12 +134,91 @@ class CliStreamAdapter:
             cmd += list(run.spec.get("auto_args") or ["--dangerously-skip-permissions"])
         else:
             cmd += list(run.spec.get("ask_args") or [])
+            if self._asks_through_modstage():
+                cmd += [a.replace("{tool}", PERMISSION_TOOL) for a in run.spec["prompt_tool_args"]]
         cfg_path = self._ensure_mcp_cfg_file()
         cmd += ["--strict-mcp-config", "--mcp-config", cfg_path]
         if self.session_id:
             cmd += ["--resume", self.session_id]
         cmd += ["-p", "--", prompt]
         return cmd
+
+    # ---- permission requests (ask mode, CLIs with a permission prompt tool) ----
+
+    def _asks_through_modstage(self) -> bool:
+        return self.run.autonomy == "ask" and bool(self.run.spec.get("prompt_tool_args"))
+
+    @staticmethod
+    def _what(inp: dict) -> str:
+        for k in ("command", "cmd", "file_path", "notebook_path", "path", "pattern", "query", "url"):
+            if inp.get(k):
+                return str(inp[k])
+        return ""
+
+    @staticmethod
+    def _run_key(tool: str, inp: dict) -> str:
+        """What "Allow for this run" covers: a shell command only when it is the same command again, any
+        other tool by name (writes are still fenced one by one)."""
+        if tool == "Bash":
+            return f"Bash\0{inp.get('command') or ''}"
+        return tool
+
+    def ask_permission(self, body: dict) -> dict:
+        """One permission request from the CLI, raised in the Needs-you inbox. Blocks until the person
+        decides, the approval times out, or the turn or run ends; anything but an allow is a deny."""
+        run = self.run
+        if not self._asks_through_modstage():
+            return {"behavior": "deny", "message": "this run does not ask through ModStage"}
+        tool = str(body.get("tool_name") or "tool")[:120]
+        inp = body.get("input") if isinstance(body.get("input"), dict) else {}
+        what = self._what(inp)
+        path = (inp.get("file_path") or inp.get("notebook_path") or inp.get("path")) if any(
+            w in tool.lower() for w in EDIT_TOOLS) else None
+        if path:
+            ok, reason = run.guard_write(str(path))
+            if not ok:
+                return {"behavior": "deny", "message": f"ModStage blocked this write: {reason}"}
+        key = self._run_key(tool, inp)
+        with self._lock:
+            allowed = key in self._allowed_for_run
+        if allowed:
+            run.add("approval", f"allowed for this run: {tool} {_short(what, 160)}".strip())
+            return {"behavior": "allow"}
+        done = threading.Event()
+        verdict: dict = {"choice": "deny"}
+
+        def answer(choice: str) -> None:
+            verdict["choice"] = choice
+            if choice == "allow_session":
+                with self._lock:
+                    self._allowed_for_run.add(key)
+            done.set()
+
+        with self._lock:
+            if self.closed:
+                return {"behavior": "deny", "message": "the run was closed"}
+            self._asking.add(done)
+        title = f"{tool} `{_short(what, 160)}`" if what else tool
+        try:
+            run.set(activity=f"waiting on you: {tool}")
+            run.request_approval("edit" if path else "execute" if tool == "Bash" else "tool", title,
+                                 args_detail(inp, what) or what, answer,
+                                 [str(path)] if path else None)
+            done.wait(APPROVAL_TIMEOUT_S + 10)
+        finally:
+            with self._lock:
+                self._asking.discard(done)
+        if verdict["choice"] in ("allow", "allow_session"):
+            return {"behavior": "allow"}
+        return {"behavior": "deny", "message": "The user denied this in ModStage. Do not retry it; ask them, "
+                                              "or continue without it."}
+
+    def _release_asks(self) -> None:
+        with self._lock:
+            waiting = list(self._asking)
+            self._asking.clear()
+        for ev in waiting:
+            ev.set()
 
     def _launch(self, prompt: str) -> None:
         run = self.run
@@ -195,6 +287,7 @@ class CliStreamAdapter:
                     run.add("warning", f"could not read an event: {exc}")
         finally:
             code = proc.wait()
+            self._release_asks()  # a CLI that is gone cannot take an answer
         if self.run.adapter is not self or self.closed:
             return
         with self._lock:
@@ -347,7 +440,9 @@ class CliStreamAdapter:
                 run.set(status="error", error=err, activity="failed")
             else:
                 denials = msg.get("permission_denials") or []
-                if denials:
+                if denials and self._asks_through_modstage():
+                    run.add("status", f"{len(denials)} action(s) denied this turn")
+                elif denials:
                     msg_blk = f"{len(denials)} action(s) blocked in ask mode; restart with auto if edits are needed"
                     run.add("warning", msg_blk)
                     run.set(blocked=msg_blk)

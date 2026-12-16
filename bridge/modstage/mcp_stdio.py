@@ -14,6 +14,7 @@ from . import __version__
 import json
 import os
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -22,13 +23,20 @@ from .board_api import OPS
 URL = os.environ.get("MODSTAGE_URL", "http://127.0.0.1:47321")
 TOKEN = os.environ.get("MODSTAGE_RUN_TOKEN", "")
 PROTOCOL = "2025-06-18"
+# The tool a headless CLI calls to ask the person (`claude -p --permission-prompt-tool mcp__modstage__<name>`).
+# Served only when the bridge started this server for that purpose. It can only ask: the answer comes from the
+# person in the panel or in chat, never from the agent.
+PERMISSION_TOOL = "permission_prompt"
+PERMISSION_ON = os.environ.get("MODSTAGE_PERMISSION_TOOL") == "1"
+# how long one question may wait on the person: the bridge's own approval timeout, plus room to deliver the deny
+PERMISSION_WAIT_S = float(os.environ.get("MODSTAGE_APPROVAL_TIMEOUT", "600")) + 30
 
 
-def _board(op: str, args: dict) -> dict:
-    req = urllib.request.Request(f"{URL}/board/{op}", data=json.dumps(args).encode(), method="POST",
+def _board(op: str, args: dict, path: str = "", timeout: float = 30) -> dict:
+    req = urllib.request.Request(f"{URL}{path or '/board/' + op}", data=json.dumps(args).encode(), method="POST",
                                  headers={"X-ModStage-Run-Token": TOKEN, "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as exc:
         try:
@@ -40,14 +48,46 @@ def _board(op: str, args: dict) -> dict:
 
 
 def _tools() -> list[dict]:
-    return [{"name": f"stage_{op}", "description": desc,
-             "inputSchema": {"type": "object", "properties": props, "required": req}}
-            for op, (desc, props, req) in OPS.items()]
+    tools = [{"name": f"stage_{op}", "description": desc,
+              "inputSchema": {"type": "object", "properties": props, "required": req}}
+             for op, (desc, props, req) in OPS.items()]
+    if PERMISSION_ON:
+        # no outputSchema: the CLI wants one plain text block back
+        tools.append({"name": PERMISSION_TOOL,
+                      "description": "Used by ModStage to show the person a permission request from this CLI. "
+                                     "Do not call it yourself: it runs nothing and approves nothing.",
+                      "inputSchema": {"type": "object", "properties": {
+                          "tool_name": {"type": "string"}, "input": {"type": "object"},
+                          "tool_use_id": {"type": "string"}}, "required": ["tool_name"]}})
+    return tools
+
+
+def permission(args: dict) -> str:
+    """Ask the person through the bridge and answer in the form `--permission-prompt-tool` expects: one text
+    block holding {"behavior": "allow", "updatedInput": ...} or {"behavior": "deny", "message": ...}.
+    Anything but an explicit allow from the bridge is a deny."""
+    inp = args.get("input") if isinstance(args.get("input"), dict) else {}
+    out = _board("permission", {"tool_name": str(args.get("tool_name") or ""), "input": inp,
+                                "tool_use_id": str(args.get("tool_use_id") or "")},
+                 path="/permission", timeout=PERMISSION_WAIT_S)
+    if out.get("behavior") == "allow":
+        # the input unchanged: some CLI versions need updatedInput present to keep it
+        return json.dumps({"behavior": "allow", "updatedInput": inp})
+    why = out.get("message") or out.get("error") or "denied"
+    return json.dumps({"behavior": "deny", "message": str(why)[:500]})
+
+
+_OUT = threading.Lock()
 
 
 def _send(msg: dict) -> None:
-    sys.stdout.write(json.dumps(msg) + "\n")
-    sys.stdout.flush()
+    with _OUT:  # permission answers come from their own threads
+        sys.stdout.write(json.dumps(msg) + "\n")
+        sys.stdout.flush()
+
+
+def _answer_permission(mid, args: dict) -> None:
+    _send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": permission(args)}]}})
 
 
 def main() -> None:
@@ -73,6 +113,11 @@ def main() -> None:
         elif method == "tools/call":
             params = msg.get("params") or {}
             name = str(params.get("name", ""))
+            if PERMISSION_ON and name == PERMISSION_TOOL:
+                # waits on a person: in its own thread, so parallel requests all reach the inbox at once
+                threading.Thread(target=_answer_permission, args=(mid, params.get("arguments") or {}),
+                                 daemon=True).start()
+                continue
             op = name[len("stage_"):] if name.startswith("stage_") else name
             if op not in OPS:
                 _send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})

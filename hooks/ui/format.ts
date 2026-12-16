@@ -23,8 +23,9 @@ export function autonomyLabel(r: RunView): { text: string; warn: boolean } {
   if (r.autonomy === 'auto') return { text: 'autonomous', warn: true }
   if (r.steer === 'watch') return { text: 'Claude subagent', warn: false }
   if (r.engine === 'antigravity') return { text: 'read-only', warn: false }
-  // headless print CLIs cannot ask: in ask mode what needs permission is refused (a Claude Code subagent tab steers by message and uses Claude Code's own prompts)
-  if ((r.engine === 'claude' || r.engine === 'qoder') && r.steer !== 'message') return { text: 'refuses risky steps', warn: false }
+  // headless qoder cannot ask: in ask mode what needs permission is refused. Headless claude asks through ModStage,
+  // and a Claude Code subagent tab uses Claude Code's own prompts, so both ask first.
+  if (r.engine === 'qoder' && r.steer !== 'message') return { text: 'refuses risky steps', warn: false }
   return { text: 'asks first', warn: false }
 }
 
