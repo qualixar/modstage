@@ -629,37 +629,49 @@ def collect_subagent_detail(subagent: dict, after: int = 0) -> dict:
     }
 
 
-def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> dict:
-    """Return read-only Antigravity host session telemetry, optionally filtered by workspace or conversation_id."""
-    db_path = AGY_DATA_DIR / "conversation_summaries.db"
-    if not db_path.is_file():
-        return {"available": False, "reason": "No local Antigravity session database found.", "workspaces": []}
-
-    norm_ws = os.path.realpath(os.path.expanduser(workspace)) if workspace else ""
+def _cli_conversation_ids() -> set[str]:
+    """Return conversation IDs created by headless antigravity-cli so they do not shadow App sessions."""
+    if AGY_DATA_DIR.name != "antigravity":
+        return set()
+    cli_db = AGY_DATA_DIR.parent / "antigravity-cli" / "conversation_summaries.db"
+    if not cli_db.is_file():
+        return set()
     try:
-        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        con = sqlite3.connect(f"{cli_db.resolve().as_uri()}?mode=ro", uri=True)
         try:
-            rows = con.execute(
-                "SELECT conversation_id, title, step_count, last_modified_time, workspace_uris "
-                "FROM conversation_summaries "
-                "WHERE COALESCE(parent_conversation_id, '') = '' "
-                "ORDER BY last_modified_time DESC LIMIT 200"
-            ).fetchall()
-            sub_counts = dict(
-                con.execute(
-                    "SELECT parent_conversation_id, COUNT(*) FROM conversation_summaries "
-                    "WHERE COALESCE(parent_conversation_id, '') != '' GROUP BY parent_conversation_id"
-                ).fetchall()
-            )
+            return {str(r[0]) for r in con.execute("SELECT conversation_id FROM conversation_summaries").fetchall() if r and r[0]}
         finally:
             con.close()
-    except sqlite3.Error as exc:
-        return {"available": False, "reason": f"Antigravity session DB unreadable: {exc}", "workspaces": []}
+    except sqlite3.Error:
+        return set()
+
+
+def _load_top_level_rows(db_path: Path) -> tuple[list[tuple[str, str, int, str, list[str], bool]], dict[str, int], list[str]]:
+    """Load top-level conversations with running state, subagent counts, and discovered workspaces."""
+    con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        cols = {str(r[1]) for r in con.execute("PRAGMA table_info(conversation_summaries)").fetchall()}
+        status_expr = "COALESCE(status, '')" if "status" in cols else "''"
+        idle_expr = "COALESCE(not_fully_idle, 0)" if "not_fully_idle" in cols else "0"
+        rows = con.execute(
+            f"SELECT conversation_id, title, step_count, last_modified_time, workspace_uris, {status_expr}, {idle_expr} "
+            "FROM conversation_summaries "
+            "WHERE COALESCE(parent_conversation_id, '') = '' "
+            "ORDER BY last_modified_time DESC LIMIT 200"
+        ).fetchall()
+        sub_counts = dict(
+            con.execute(
+                "SELECT parent_conversation_id, COUNT(*) FROM conversation_summaries "
+                "WHERE COALESCE(parent_conversation_id, '') != '' GROUP BY parent_conversation_id"
+            ).fetchall()
+        )
+    finally:
+        con.close()
 
     home_real = os.path.realpath(str(Path.home()))
-    parsed_rows = []
+    parsed_rows: list[tuple[str, str, int, str, list[str], bool]] = []
     seen_ws: list[str] = []
-    for cid, title, steps, mtime, ws_json in rows:
+    for cid, title, steps, mtime, ws_json, raw_status, not_idle in rows:
         try:
             uris = json.loads(ws_json or "[]")
             if not isinstance(uris, list):
@@ -670,9 +682,26 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
         for wp in ws_paths:
             if wp and wp != home_real and "/.gemini/config/plugins/" not in wp and os.path.isdir(wp) and wp not in seen_ws:
                 seen_ws.append(wp)
-        parsed_rows.append((str(cid), str(title or ""), int(steps or 0), str(mtime or ""), ws_paths))
+        is_running = str(raw_status or "").upper() == "CASCADE_RUN_STATUS_RUNNING"
+        parsed_rows.append((str(cid), str(title or ""), int(steps or 0), str(mtime or ""), ws_paths, is_running))
+    return parsed_rows, sub_counts, seen_ws
 
+
+def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> dict:
+    """Return read-only Antigravity host session telemetry, optionally filtered by workspace or conversation_id."""
+    db_path = AGY_DATA_DIR / "conversation_summaries.db"
+    if not db_path.is_file():
+        return {"available": False, "reason": "No local Antigravity session database found.", "workspaces": []}
+
+    norm_ws = os.path.realpath(os.path.expanduser(workspace)) if workspace else ""
+    try:
+        parsed_rows, sub_counts, seen_ws = _load_top_level_rows(db_path)
+    except sqlite3.Error as exc:
+        return {"available": False, "reason": f"Antigravity session DB unreadable: {exc}", "workspaces": []}
+
+    home_real = os.path.realpath(str(Path.home()))
     host_workspaces = [{"cwd": w, "label": Path(w).name or w} for w in seen_ws[:10]]
+    cli_ids = _cli_conversation_ids()
 
     if norm_ws:
         exact = [r for r in parsed_rows if norm_ws in r[4]]
@@ -701,7 +730,10 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
         if chosen is None:
             explicit_miss = True
     if chosen is None and not explicit_miss and scoped_rows:
-        chosen = scoped_rows[0]
+        # Prefer currently RUNNING desktop App sessions over IDLE pinned chats and headless CLI children.
+        app_rows = [r for r in scoped_rows if r[0] not in cli_ids] or scoped_rows
+        running_rows = [r for r in app_rows if r[5]]
+        chosen = running_rows[0] if running_rows else app_rows[0]
 
     recent_sessions = [
         {
@@ -713,7 +745,7 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
             "steps": r_steps,
             "subagents": int(sub_counts.get(r_cid, 0)),
         }
-        for r_cid, r_title, r_steps, _rm, r_ws in scoped_rows[:12]
+        for r_cid, r_title, r_steps, _rm, r_ws, _run in scoped_rows[:12]
     ]
 
     if chosen is None:
@@ -723,7 +755,7 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
         )
         return {"available": False, "reason": msg, "workspaces": host_workspaces, "recent_sessions": recent_sessions}
 
-    cid, title, steps, _mtime, ws_paths = chosen
+    cid, title, steps, _mtime, ws_paths, _is_running = chosen
     matched_ws = ws_paths[0] if ws_paths else ""
     transcript = _safe_transcript_path(cid)
     metrics = _parse_transcript(transcript) if transcript else _parse_transcript(AGY_DATA_DIR / "brain" / "__missing__")
@@ -748,6 +780,34 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
         "recent_sessions": recent_sessions,
         **metrics,
     }
+
+
+def running_conversation_ids(workspace: str = "") -> set[str]:
+    """Return currently RUNNING top-level desktop Antigravity conversation IDs."""
+    db_path = AGY_DATA_DIR / "conversation_summaries.db"
+    if not db_path.is_file():
+        return set()
+    norm_ws = os.path.realpath(os.path.expanduser(workspace)) if workspace else ""
+    try:
+        parsed_rows, _sub_counts, _seen_ws = _load_top_level_rows(db_path)
+    except sqlite3.Error:
+        return set()
+    cli_ids = _cli_conversation_ids()
+    home_real = os.path.realpath(str(Path.home()))
+    out: set[str] = set()
+    for cid, _title, _steps, _mtime, ws_paths, is_running in parsed_rows:
+        if not is_running or cid in cli_ids:
+            continue
+        if norm_ws:
+            matched = norm_ws in ws_paths or any(
+                w and w != home_real and w != os.path.sep and "/.gemini/config/plugins/" not in w
+                and (norm_ws.startswith(w + os.sep) or w.startswith(norm_ws + os.sep))
+                for w in ws_paths
+            )
+            if not matched:
+                continue
+        out.add(cid)
+    return out
 
 
 def active_conversation_id(workspace: str = "") -> str:

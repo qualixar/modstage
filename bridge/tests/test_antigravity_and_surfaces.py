@@ -2294,6 +2294,93 @@ class Ep4ExtensionTests(unittest.TestCase):
                 res = antigravity_telemetry.collect_host_telemetry(workspace=sub_under_home, conversation_id="")
                 self.assertNotEqual(res.get("conversation_id"), "stale-home-id")
 
+    def test_running_conversation_beats_newer_idle_and_cli_children(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gemini_root = Path(tmp) / ".gemini"
+            app_dir = gemini_root / "antigravity"
+            cli_dir = gemini_root / "antigravity-cli"
+            ws_dir = Path(tmp) / "varun-world"
+            app_dir.mkdir(parents=True)
+            cli_dir.mkdir(parents=True)
+            ws_dir.mkdir(parents=True)
+
+            app_db = app_dir / "conversation_summaries.db"
+            con = sqlite3.connect(str(app_db))
+            con.execute(
+                "CREATE TABLE conversation_summaries ("
+                "conversation_id TEXT, title TEXT, step_count INTEGER, last_modified_time TEXT, "
+                "workspace_uris TEXT, parent_conversation_id TEXT, status TEXT, not_fully_idle INTEGER)"
+            )
+            ws_uri = json.dumps([f"file://{os.path.realpath(str(ws_dir))}"])
+            # Newer IDLE pinned chat (previously hijacked active_conversation_id)
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                ("idle-pinned", "December Series Video Planning", 40, "2026-12-16 15:57:45+00:00", ws_uri, "CASCADE_RUN_STATUS_IDLE", 0),
+            )
+            # Headless antigravity-cli child spawned by ModStage (also RUNNING, newer timestamp)
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                ("cli-child-1", "", 5, "2026-12-16 15:58:00+00:00", ws_uri, "CASCADE_RUN_STATUS_RUNNING", 1),
+            )
+            # Actual RUNNING desktop App conversation
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                ("app-running", "Anti-Gravity Setup And Decision Model", 18, "2026-12-16 14:08:22+00:00", ws_uri, "CASCADE_RUN_STATUS_RUNNING", 1),
+            )
+            con.commit()
+            con.close()
+
+            cli_db = cli_dir / "conversation_summaries.db"
+            con_cli = sqlite3.connect(str(cli_db))
+            con_cli.execute("CREATE TABLE conversation_summaries (conversation_id TEXT)")
+            con_cli.execute("INSERT INTO conversation_summaries VALUES (?)", ("cli-child-1",))
+            con_cli.commit()
+            con_cli.close()
+
+            with mock.patch.object(antigravity_telemetry, "AGY_DATA_DIR", app_dir):
+                self.assertEqual(antigravity_telemetry.active_conversation_id(""), "app-running")
+                self.assertEqual(antigravity_telemetry.active_conversation_id(str(ws_dir)), "app-running")
+                self.assertEqual(antigravity_telemetry.running_conversation_ids(), {"app-running"})
+
+                # stage_start accepts verified RUNNING host_session_id, but still rejects IDLE/bogus spoofed IDs
+                class _FakeClient:
+                    peer = "antigravity:test"
+                    def call(self, method, path, body=None, **_kw):
+                        if path == "/runs" and method == "POST":
+                            return {"id": "r-1", **(body or {})}
+                        if path.startswith("/runs/r-1"):
+                            return {"id": "r-1", "engine": "claude", "cwd": str(ws_dir), "status": "idle", "new_events": []}
+                        return {"ok": True}
+
+                pool = mcp_app.SessionPool()
+                with mock.patch.object(mcp_app, "POOL", pool), \
+                     mock.patch.object(pool, "for_cwd", return_value=_FakeClient()), \
+                     mock.patch.object(pool, "for_run", return_value=_FakeClient()):
+                    ok = mcp_app.handle_tool("stage_start", {
+                        "engine": "claude", "prompt": "hi", "cwd": str(ws_dir), "host_session_id": "app-running",
+                    })
+                    self.assertEqual(ok["structuredContent"]["host_session_id"], "app-running")
+                    spoof = mcp_app.handle_tool("stage_start", {
+                        "engine": "claude", "prompt": "hi", "cwd": str(ws_dir), "host_session_id": "idle-pinned",
+                    })
+                    self.assertEqual(spoof["structuredContent"]["host_session_id"], "app-running")
+
+                    # Two concurrent RUNNING App tabs: newer tab-2 does NOT lock out tab-1 from its own runs
+                    con2 = sqlite3.connect(str(app_db))
+                    con2.execute(
+                        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                        ("app-running-2", "Second Running Tab", 10, "2026-12-16 16:00:00+00:00", ws_uri, "CASCADE_RUN_STATUS_RUNNING", 1),
+                    )
+                    con2.commit()
+                    con2.close()
+                    st = mcp_app.handle_tool("stage_status", {"run_id": "r-1", "host_session_id": "app-running"})
+                    self.assertFalse(st["isError"])
+                    wt = mcp_app.handle_tool("stage_wait", {"run_id": "r-1", "timeout_s": 1, "host_session_id": "app-running"})
+                    self.assertFalse(wt["isError"])
+                    # Tab 2 still cannot access Tab 1's run without passing Tab 1's verified running ID
+                    refused = mcp_app.handle_tool("stage_status", {"run_id": "r-1"})
+                    self.assertTrue(refused["isError"])
+
 
 if __name__ == "__main__":
     unittest.main()

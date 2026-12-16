@@ -822,6 +822,7 @@ def _tools() -> list[dict]:
                 "properties": {
                     "run_id": {"type": "string", "description": "Optional run id."},
                     "cwd": {"type": "string", "description": "Optional workspace folder."},
+                    "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
                 },
             },
         },
@@ -835,6 +836,7 @@ def _tools() -> list[dict]:
                     "timeout_s": {"type": "number", "description": "Max seconds to wait (default 60, max 3600)."},
                     "until": {"type": "string", "enum": ["needs_you", "turn_end"], "description": "Stop on needs_you (default) or turn_end."},
                     "detail": {"type": "boolean", "description": "Include fenced recent events in summary."},
+                    "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
                 },
                 "required": ["run_id"],
             },
@@ -849,6 +851,7 @@ def _tools() -> list[dict]:
                     "text": {"type": "string"},
                     "now": {"type": "boolean", "description": "Interrupt current turn and send immediately."},
                     "images": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute image file paths."},
+                    "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
                 },
                 "required": ["run_id", "text"],
             },
@@ -856,12 +859,26 @@ def _tools() -> list[dict]:
         {
             "name": "stage_interrupt",
             "description": "Interrupt a running agent turn.",
-            "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string"},
+                    "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
+                },
+                "required": ["run_id"],
+            },
         },
         {
             "name": "stage_close",
             "description": "Close a run and release its board leases.",
-            "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string"},
+                    "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
+                },
+                "required": ["run_id"],
+            },
         },
         {
             "name": "stage_board",
@@ -917,10 +934,13 @@ def _tools() -> list[dict]:
     ]
 
 
-def _caller_conv(meta_conv: str = "") -> str:
-    """Derive caller conversation from host _meta if provided, else pinned host workspace (never model-supplied cwd)."""
+def _caller_conv(meta_conv: str = "", args: dict | None = None) -> str:
+    """Derive caller conversation from host _meta, verified RUNNING host_session_id, or pinned host workspace."""
     if meta_conv and meta_conv != "__all__":
         return meta_conv.strip()
+    req_sid = str((args or {}).get("host_session_id") or "").strip()
+    if req_sid and req_sid != "__all__" and req_sid in antigravity_telemetry.running_conversation_ids():
+        return req_sid
     env_ws = _norm_cwd(os.environ.get("ANTIGRAVITY_WORKSPACE")) if os.environ.get("ANTIGRAVITY_WORKSPACE") else ""
     if env_ws:
         cid = antigravity_telemetry.active_conversation_id(env_ws)
@@ -1007,14 +1027,16 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             return {"content": [{"type": "text", "text": "cwd is required to start an agent"}], "isError": True}
         if _is_forbidden_cwd(work_cwd):
             return {"content": [{"type": "text", "text": f"Refused: {work_cwd} cannot be /, $HOME, or the plugin folder"}], "isError": True}
-        # C2: Never trust model-supplied host_session_id or child cwd on stage_start;
-        # resolve caller conversation identically to stage_status/stage_wait/stage_send.
+        # C2: Never trust spoofed host_session_id or child cwd on stage_start;
+        # resolve caller conversation identically to stage_status/stage_wait/stage_send,
+        # allowing a caller-supplied host_session_id only when conversation_summaries.db
+        # independently verifies it is a currently RUNNING top-level desktop conversation.
         if name == "app_start":
             host_sid = str(args.get("host_session_id") or "").strip()
             if not host_sid or host_sid == "__all__":
                 host_sid = antigravity_telemetry.active_conversation_id(work_cwd) or _caller_conv("")
         else:
-            host_sid = _caller_conv(meta_conv)
+            host_sid = _caller_conv(meta_conv, args)
         client = POOL.for_cwd(work_cwd)
         if not host_sid:
             # Ensure runs launched in folders with no matching Antigravity conversation still persist in history
@@ -1035,7 +1057,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             POOL.remember_run(str(out["id"]), work_cwd, host_sid)
     elif name == "stage_status":
         rid = args.get("run_id")
-        conv = _caller_conv(meta_conv)
+        conv = _caller_conv(meta_conv, args)
         if rid:
             if not POOL.allow_run(str(rid), conv, strict=True):
                 return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
@@ -1063,7 +1085,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
                 out["runs"] = _strip_approval_ids([r for r in out["runs"] if POOL.allow_run(str(r.get("id") or ""), conv, strict=True)])
     elif name == "stage_wait":
         rid = str(args.get("run_id") or "")
-        conv = _caller_conv(meta_conv)
+        conv = _caller_conv(meta_conv, args)
         if not POOL.allow_run(rid, conv, strict=True):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         try:
@@ -1089,7 +1111,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
     elif name in ("stage_send", "app_send"):
         rid = str(args.get("run_id") or "")
         is_model = name == "stage_send"
-        conv = _caller_conv(meta_conv) if is_model else str(args.get("conversation_id") or "")
+        conv = _caller_conv(meta_conv, args) if is_model else str(args.get("conversation_id") or "")
         if not POOL.allow_run(rid, conv, strict=is_model):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/send", {
@@ -1109,14 +1131,14 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
     elif name in ("stage_interrupt", "app_interrupt"):
         rid = str(args.get("run_id") or "")
         is_model = name == "stage_interrupt"
-        conv = _caller_conv(meta_conv) if is_model else str(args.get("conversation_id") or "")
+        conv = _caller_conv(meta_conv, args) if is_model else str(args.get("conversation_id") or "")
         if not POOL.allow_run(rid, conv, strict=is_model):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/interrupt", {})
     elif name in ("stage_close", "app_close"):
         rid = str(args.get("run_id") or "")
         is_model = name == "stage_close"
-        conv = _caller_conv(meta_conv) if is_model else str(args.get("conversation_id") or "")
+        conv = _caller_conv(meta_conv, args) if is_model else str(args.get("conversation_id") or "")
         if not POOL.allow_run(rid, conv, strict=is_model):
             return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
         client = POOL.for_run(rid, args.get("cwd"))
