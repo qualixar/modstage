@@ -4,26 +4,29 @@ import type { Bridge } from './fake-bridge.ts'
 import { startDescription } from '../hooks/register.tsx'
 
 // 0.1.0 added bridge engines `claude` (headless claude -p) and `qoder` (qodercli -p). In Claude Code the id `claude`
-// already names this session's own subagents (claude:<agentId> tabs), and neither CLI can prompt in ask mode.
+// already names this session's own subagents (claude:<agentId> tabs). Qoder cannot prompt in ask mode;
+// headless claude asks through ModStage (--permission-prompt-tool), so its requests wait in Needs you (issue #23).
 
 const out = (res: any) => String(res?.result ?? res?.text ?? res?.deny ?? '')
 const usage = { input: 0, cached: 0, output: 0, reasoning: 0, context_used: 0, context_window: null, cost_usd: null }
 
-test('stage_start says claude and qoder are headless CLIs that cannot ask, apart from the Agent tool', () => {
+test('stage_start says claude asks through Needs you and qoder cannot ask, both apart from the Agent tool', () => {
   const d = startDescription(['codex', 'claude', 'qoder'])
-  expect(d).toContain('claude and qoder here are their headless print CLI')
+  expect(d).toContain('claude here is its headless print CLI (claude -p)')
   expect(d).toContain("separate process from this session's own subagents (the Agent tool)")
+  expect(d).toContain('waits for the user in Needs you')
+  expect(d).toContain('qoder here is its headless print CLI')
   expect(d).toContain('use "auto" when it must edit files or run commands')
   expect(startDescription(['codex'])).not.toContain('headless print CLI')
 })
 
-test('starting the claude engine in ask mode does not claim it will ask the user', async ($, on) => {
+test('starting the claude engine in ask mode says it asks the user', async ($, on) => {
   const b: Bridge = { runs: {}, decided: [], session: 'sess-A' }
   fakeBridge(on, b)
   on('ui.open', () => ({ value: undefined }))
   const text = out(await $.tool.call({ tool: 'mcp__modstage__stage_start', engine: 'claude', prompt: 'x' } as any))
-  expect(text).toContain('headless, cannot ask')
-  expect(text).not.toContain('asks the user before risky actions')
+  expect(text).toContain('asks the user before risky actions')
+  expect(text).not.toContain('headless, cannot ask')
   expect(b.started?.[0]?.engine).toBe('claude')
 })
 

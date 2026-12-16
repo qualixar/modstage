@@ -484,6 +484,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(400, {"error": "body is not JSON"})
         if not isinstance(body, dict):
             return self._reply(400, {"error": "body must be a JSON object"})
+        if parts == ["permission"]:
+            # a headless CLI's permission request, from the ModStage MCP server it was started with. The run
+            # token only lets a run ask about itself: the answer comes from the person, never from this caller.
+            caller = self._caller(body)
+            if caller is None:
+                return
+            ask = getattr(caller.adapter, "ask_permission", None)
+            if ask is None:
+                return self._reply(400, {"error": "this run does not take permission requests"})
+            return self._reply(200, ask(body))
         if len(parts) == 2 and parts[0] == "board":
             caller = self._caller(body)
             if caller is None:

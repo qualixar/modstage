@@ -83,8 +83,9 @@ const BAD = '#F7768E'
 const LINE = '#45475A'
 const LABEL_W = 9 // the shared label column of every labelled row
 const MAX_CHIPS = 10
-// agents whose CLI runs headless and cannot ask before a risky step (ModStage refuses those steps in Ask mode instead)
-const HEADLESS = new Set(['antigravity', 'claude', 'qoder'])
+// agents whose CLI runs headless and cannot ask before a risky step (ModStage refuses those steps in Ask mode instead).
+// Headless claude asks through ModStage (--permission-prompt-tool), so it is not one of them.
+const HEADLESS = new Set(['antigravity', 'qoder'])
 const TASK_ROWS = 4
 const MESSAGE_ROWS = 3
 

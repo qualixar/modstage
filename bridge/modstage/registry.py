@@ -52,6 +52,7 @@ BUILTIN: list[dict] = [
     {"id": "claude", "name": "Claude", "protocol": "cli-stream",
      "command": ["claude", "--output-format", "stream-json", "--verbose"],
      "auto_args": ["--dangerously-skip-permissions"], "ask_args": ["--permission-mode", "default"],
+     "prompt_tool_args": ["--permission-prompt-tool", "{tool}"],
      "approvals": "cli", "color": "#F28B6E", "steer": "queue",
      "model_args": ["--model", "{model}"], "effort_args": ["--effort", "{effort}"],
      "efforts": ["low", "medium", "high", "xhigh", "max"]},
@@ -149,6 +150,9 @@ def _approval_note(spec: dict) -> str:
     if spec.get("approvals") == "cli":
         if spec.get("ask_readonly") == "agy-project":
             return AGY_NOTE
+        if spec.get("prompt_tool_args"):
+            return (f"headless {spec['id']} asks through ModStage: in ask mode each command or edit that needs "
+                    "permission waits in Needs you for Allow, Allow for this run or Deny")
         if spec["id"] in ("claude", "qoder"):
             return (f"headless {spec['id']} cannot prompt interactively: ask mode blocks unapproved edits/commands. "
                     "Use autonomy \"auto\" when you want it to edit files")

@@ -87,9 +87,9 @@ test('filter: chips pick event kinds, search looks in text and detail', () => {
   expect(filterEvents(more, 'problems', '').map(e => e.seq)).toEqual([6, 7])
 })
 
-test('a headless claude or qoder run is labelled as refusing, a Claude subagent tab is not', () => {
+test('a headless qoder run is labelled as refusing; headless claude and a Claude subagent tab ask first', () => {
   expect(autonomyLabel(run('x', { engine: 'qoder' }) as any).text).toBe('refuses risky steps')
-  expect(autonomyLabel(run('x', { engine: 'claude', steer: 'queue' }) as any).text).toBe('refuses risky steps')
+  expect(autonomyLabel(run('x', { engine: 'claude', steer: 'queue' }) as any).text).toBe('asks first')
   expect(autonomyLabel(run('x', { engine: 'claude', steer: 'message' }) as any).text).toBe('asks first')
   expect(autonomyLabel(run('x', { engine: 'claude', autonomy: 'auto' }) as any).text).toBe('autonomous')
 })

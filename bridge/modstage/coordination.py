@@ -30,9 +30,13 @@ def safe_python(module: str) -> list[str]:
     return ["-c", SAFE_LAUNCH, BRIDGE_DIR, module]
 
 
-def mcp_server(run) -> dict:
-    """The ModStage MCP server for this run: {command, args, env}."""
-    return {"command": sys.executable, "args": safe_python("modstage.mcp_stdio"), "env": {**agent_env(run), "PYTHONPATH": BRIDGE_DIR, "PYTHONSAFEPATH": "1"}}
+def mcp_server(run, permission_prompt: bool = False) -> dict:
+    """The ModStage MCP server for this run: {command, args, env}. permission_prompt adds the tool a headless
+    CLI calls to ask the person (`claude -p --permission-prompt-tool`); other agents never see it."""
+    env = {**agent_env(run), "PYTHONPATH": BRIDGE_DIR, "PYTHONSAFEPATH": "1"}
+    if permission_prompt:
+        env["MODSTAGE_PERMISSION_TOOL"] = "1"
+    return {"command": sys.executable, "args": safe_python("modstage.mcp_stdio"), "env": env}
 
 
 # agents whose shell runs in a sandbox that blocks the loopback bridge: they must use the board tools

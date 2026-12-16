@@ -2,6 +2,16 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## Unreleased
+
+### Fixed
+
+- **Headless Claude Code can ask you again ([#23](https://github.com/qualixar/modstage/issues/23)).** A `claude -p` run in Ask mode (the Claude agent in Antigravity, `modstage-cli` and the bridge's `claude` engine) had no way to raise an approval: an action that needed permission was refused, Claude asked for it in its reply, the run showed "Turn done · Ready to reply" with nothing in Needs you, and the only way on was a new run in Auto. ModStage now starts it with `--permission-prompt-tool`, so each command or edit that needs permission waits in **Needs you** with its exact command or file, like every other agent: **Allow**, **Allow for this run** (the same shell command again, or the same tool) or **Deny**. Several requests at once all reach the inbox. A write to a file another run holds is refused at once, the unanswered-approval timeout still denies, and stopping or closing the run denies what is still waiting. The permission tool is served only to that run's own ModStage MCP server, and the run token only lets the run ask about itself: the answer still comes from you.
+
+### Changed
+
+- Headless `claude` runs are labelled "asks first" again (Qoder still "refuses risky steps": `qodercli -p` has no prompt tool). The "N action(s) blocked in ask mode; restart with auto" warning is gone for Claude; Qoder keeps it.
+
 ## 0.1.2 - 2026-12-15
 
 ### Fixed
