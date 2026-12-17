@@ -2381,6 +2381,89 @@ class Ep4ExtensionTests(unittest.TestCase):
                     refused = mcp_app.handle_tool("stage_status", {"run_id": "r-1"})
                     self.assertTrue(refused["isError"])
 
+    def test_auto_mode_prefers_session_with_live_runs_and_resolves_workspace(self):
+        from modstage import telemetry_service
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "antigravity"
+            ws_main = Path(tmp) / "varun-world"
+            ws_other = Path(tmp) / "Documents"
+            app_dir.mkdir(parents=True)
+            ws_main.mkdir(parents=True)
+            ws_other.mkdir(parents=True)
+
+            app_db = app_dir / "conversation_summaries.db"
+            con = sqlite3.connect(str(app_db))
+            con.execute(
+                "CREATE TABLE conversation_summaries ("
+                "conversation_id TEXT, title TEXT, step_count INTEGER, last_modified_time TEXT, "
+                "workspace_uris TEXT, parent_conversation_id TEXT, status TEXT, not_fully_idle INTEGER)"
+            )
+            ws_main_uri = json.dumps([f"file://{os.path.realpath(str(ws_main))}"])
+            ws_other_uri = json.dumps([f"file://{os.path.realpath(str(ws_other))}"])
+            # Newer RUNNING chat with 0 ModStage runs (previously blanked the Stage)
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                ("sess-empty", "Fix Truncation Bug", 12, "2026-12-17 04:16:00+00:00", ws_main_uri, "CASCADE_RUN_STATUS_RUNNING", 1),
+            )
+            # Slightly older RUNNING chat with 3 active working ModStage runs
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                ("sess-work", "Anti-Gravity Setup And Decision Model", 24, "2026-12-17 04:15:30+00:00", ws_main_uri, "CASCADE_RUN_STATUS_RUNNING", 1),
+            )
+            # Idle session in another project
+            con.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                ("sess-doc", "Docs Session", 5, "2026-12-17 03:00:00+00:00", ws_other_uri, "CASCADE_RUN_STATUS_IDLE", 0),
+            )
+            con.commit()
+            con.close()
+
+            live_runs = [
+                {"id": "r1", "engine": "grok", "cwd": os.path.realpath(str(ws_main)), "host_session_id": "sess-work", "status": "running", "started_at": 100, "usage": {}},
+                {"id": "r2", "engine": "antigravity", "cwd": os.path.realpath(str(ws_main)), "host_session_id": "sess-work", "status": "running", "started_at": 101, "usage": {}},
+                {"id": "r3", "engine": "claude", "cwd": os.path.realpath(str(ws_main)), "host_session_id": "sess-work", "status": "running", "started_at": 102, "usage": {}},
+                {"id": "r4", "engine": "codex", "cwd": os.path.realpath(str(ws_other)), "host_session_id": "sess-doc", "status": "done", "started_at": 50, "usage": {}},
+            ]
+
+            with mock.patch.object(antigravity_telemetry, "AGY_DATA_DIR", app_dir):
+                # 1) Auto workspace + Auto session picks sess-work (3 live runs) instead of empty newer sess-empty
+                snap = telemetry_service.build_snapshot(
+                    live_runs, Path(tmp), owner_surface="antigravity", workspace="", conversation_id="", merge_history=False,
+                )
+                self.assertEqual(snap["active_session_id"], "sess-work")
+                self.assertEqual({r["id"] for r in snap["scoped_runs"]}, {"r1", "r2", "r3"})
+                scope = snap["telemetry"]["scope"]
+                self.assertEqual(scope["workspace_mode"], "auto")
+                self.assertEqual(scope["resolved_workspace_label"], "varun-world")
+                self.assertEqual(scope["label"], "varun-world")
+                rs_running = {rs["id"]: rs["running"] for rs in snap["telemetry"]["host_session"]["recent_sessions"]}
+                self.assertTrue(rs_running["sess-work"])
+                self.assertTrue(rs_running["sess-empty"])
+                self.assertFalse(rs_running["sess-doc"])
+
+                # 2) Explicit All workspaces (__all__) preserves "All workspaces" label and does not normalize __all__ as a path
+                snap_all = telemetry_service.build_snapshot(
+                    live_runs, Path(tmp), owner_surface="antigravity", workspace="__all__", conversation_id="__all__", merge_history=False,
+                )
+                self.assertEqual(snap_all["telemetry"]["scope"]["workspace_mode"], "all")
+                self.assertEqual(snap_all["telemetry"]["scope"]["label"], "All workspaces")
+                self.assertEqual(len(snap_all["scoped_runs"]), 4)
+
+                # 3) Explicitly pinning sess-empty respects the user's manual selection
+                snap_pin = telemetry_service.build_snapshot(
+                    live_runs, Path(tmp), owner_surface="antigravity", workspace="", conversation_id="sess-empty", merge_history=False,
+                )
+                self.assertEqual(snap_pin["active_session_id"], "sess-empty")
+                self.assertEqual(snap_pin["scoped_runs"], [])
+
+                # 4) Switching to another project (Documents) auto-selects latest active session in Documents
+                snap_doc = telemetry_service.build_snapshot(
+                    live_runs, Path(tmp), owner_surface="antigravity", workspace=str(ws_other), conversation_id="", merge_history=False,
+                )
+                self.assertEqual(snap_doc["active_session_id"], "sess-doc")
+                self.assertEqual(snap_doc["telemetry"]["scope"]["label"], "Documents")
+                self.assertEqual([r["id"] for r in snap_doc["scoped_runs"]], ["r4"])
+
 
 if __name__ == "__main__":
     unittest.main()

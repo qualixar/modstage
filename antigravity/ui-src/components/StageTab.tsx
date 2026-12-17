@@ -397,7 +397,7 @@ export function StageTab({
       </div>
       )}
 
-      {otherWsLiveCount > 0 && workspaceFilter && onShowAllWorkspaces && (
+      {otherWsLiveCount > 0 && workspaceFilter && workspaceFilter !== '__all__' && onShowAllWorkspaces && (
         <div class="ev warning" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
           <span>
             {otherWsLiveCount} live run{otherWsLiveCount === 1 ? '' : 's'} in this session running in another folder.

@@ -273,6 +273,73 @@ def collect_environment(
     }
 
 
+def _pick_auto_session_id(ws_runs: list[dict], host_session: dict) -> str:
+    """In Auto mode, never let an empty concurrent chat hide live working/waiting ModStage runs.
+
+    Returns a better conversation_id to display, or '' when host_session's current choice should stand.
+    """
+    current_cid = str(host_session.get("conversation_id") or "")
+    running_map = {
+        str(rs.get("id") or ""): bool(rs.get("running"))
+        for rs in (host_session.get("recent_sessions") or [])
+        if isinstance(rs, dict) and rs.get("id")
+    }
+
+    working_by: dict[str, list[dict]] = {}
+    open_by: dict[str, list[dict]] = {}
+    for r in ws_runs:
+        if r.get("archived"):
+            continue
+        hsid = str(r.get("host_session_id") or "").strip()
+        if not hsid:
+            continue
+        status = str(r.get("status") or "").lower()
+        has_pending = bool(r.get("pending"))
+        if status in ("running", "starting", "waiting") or has_pending:
+            working_by.setdefault(hsid, []).append(r)
+        if status in ("running", "starting", "waiting", "idle") or has_pending:
+            open_by.setdefault(hsid, []).append(r)
+
+    def _latest_ts(runs: list[dict]) -> float:
+        best = 0.0
+        for r in runs:
+            for k in ("updated_at", "started_at"):
+                try:
+                    best = max(best, float(r.get(k) or 0.0))
+                except (TypeError, ValueError):
+                    pass
+        return best
+
+    # Tier 1: live working or Needs-you runs beat an empty concurrent conversation.
+    if current_cid in working_by:
+        return ""
+    if working_by:
+        best = max(
+            working_by.items(),
+            key=lambda kv: (
+                any(bool(r.get("pending")) for r in kv[1]),
+                bool(running_map.get(kv[0], False)),
+                len(kv[1]),
+                _latest_ts(kv[1]),
+            ),
+        )[0]
+        return best
+
+    # Tier 2: if current session is idle with no open CLI runs, prefer a session with live open runs.
+    if not host_session.get("running") and current_cid not in open_by and open_by:
+        best = max(
+            open_by.items(),
+            key=lambda kv: (
+                bool(running_map.get(kv[0], False)),
+                len(kv[1]),
+                _latest_ts(kv[1]),
+            ),
+        )[0]
+        return best
+
+    return ""
+
+
 def build_snapshot(
     live_runs: list[dict],
     home_dir: Path,
@@ -290,8 +357,16 @@ def build_snapshot(
     subagents_for_sessions_fn: Callable[..., list[dict]] | None = None,
 ) -> dict:
     """Build the canonical single-layer telemetry + scoped runs + host subagents snapshot."""
-    norm_ws = norm_cwd(workspace) if workspace else ""
-    scope_label = (Path(norm_ws).name or norm_ws) if norm_ws else "All workspaces"
+    raw_ws = str(workspace or "").strip()
+    if raw_ws == "__all__":
+        norm_ws = ""
+        ws_mode = "all"
+    elif raw_ws:
+        norm_ws = norm_cwd(raw_ws)
+        ws_mode = "pinned"
+    else:
+        norm_ws = ""
+        ws_mode = "auto"
     req_conv_raw = str(conversation_id or "").strip()
 
     all_runs = merge_surface_runs(
@@ -304,11 +379,22 @@ def build_snapshot(
     if owner_surface == "antigravity":
         collect_host = host_telemetry_fn or antigravity_telemetry.collect_host_telemetry
         host_session = collect_host(norm_ws, conversation_id=req_conv_raw)
+        if not req_conv_raw and host_session.get("available"):
+            pre_ws_runs = [r for r in all_runs if in_workspace(r.get("cwd"), norm_ws)] if norm_ws else list(all_runs)
+            better_cid = _pick_auto_session_id(pre_ws_runs, host_session)
+            if better_cid and better_cid != str(host_session.get("conversation_id") or ""):
+                alt = collect_host(norm_ws, conversation_id=better_cid)
+                if alt.get("available"):
+                    host_session = {**alt, "selected_conversation_id": ""}
     else:
         host_session = {"available": False, "reason": "not an Antigravity session"}
 
+    host_ws = str(host_session.get("workspace") or "") if host_session.get("available") else ""
+    work_cwd = norm_ws or host_ws or (norm_cwd(cwd) if cwd else "") or default_cwd
+    effective_ws = norm_ws or (work_cwd if (ws_mode == "auto" and req_conv_raw == "__all__") else "")
+
     ws_runs, scoped_runs, active_host_id, session_mode, req_conv = scope_runs(
-        all_runs, norm_ws, req_conv_raw, host_session,
+        all_runs, effective_ws, req_conv_raw, host_session,
     )
 
     if owner_surface == "antigravity" and host_session.get("available"):
@@ -325,8 +411,9 @@ def build_snapshot(
     else:
         host_subagents = []
 
-    host_ws = str(host_session.get("workspace") or "") if host_session.get("available") else ""
-    work_cwd = norm_ws or host_ws or (norm_cwd(cwd) if cwd else "") or default_cwd
+    resolved_ws = norm_ws or host_ws or work_cwd
+    resolved_ws_label = (Path(resolved_ws).name or resolved_ws) if resolved_ws else "All workspaces"
+    scope_label = "All workspaces" if ws_mode == "all" else (resolved_ws_label if resolved_ws else "All workspaces")
 
     env = collect_environment(
         work_cwd,
@@ -348,6 +435,9 @@ def build_snapshot(
         )
     scope_meta = {
         "workspace": norm_ws,
+        "workspace_mode": ws_mode,
+        "resolved_workspace": resolved_ws,
+        "resolved_workspace_label": resolved_ws_label,
         "label": scope_label,
         "session_id": active_host_id if session_mode != "all" else "",
         "selected_session_id": req_conv,

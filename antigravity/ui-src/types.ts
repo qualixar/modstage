@@ -125,6 +125,7 @@ export type RecentHostSession = {
   steps: number;
   child_runs?: number;
   subagents?: number;
+  running?: boolean;
 };
 
 export type HostSessionTelemetry = {
@@ -134,6 +135,7 @@ export type HostSessionTelemetry = {
   selected_conversation_id?: string;
   short_id?: string;
   title?: string;
+  running?: boolean;
   workspace?: string;
   workspace_label?: string;
   subagents?: number;
@@ -164,6 +166,9 @@ export type HostSessionTelemetry = {
 
 export type TelemetryScope = {
   workspace: string;
+  workspace_mode?: 'auto' | 'pinned' | 'all';
+  resolved_workspace?: string;
+  resolved_workspace_label?: string;
   label: string;
   session_id?: string;
   selected_session_id?: string;

@@ -61,6 +61,16 @@ export function TopBar({
   const hs = state.telemetry?.host_session;
   const recentSessions = hs?.recent_sessions || [];
   const wsRunCount = state.telemetry?.scope?.workspace_run_count ?? scopedRuns.length;
+  const resolvedWsLabel =
+    state.telemetry?.scope?.resolved_workspace_label ||
+    hs?.workspace_label ||
+    (state.cwd ? state.cwd.split('/').pop() || state.cwd : '');
+  const autoTitle =
+    hs?.available && hs.title
+      ? hs.title.length > 22
+        ? `${hs.title.slice(0, 22)}…`
+        : hs.title
+      : '';
   const boardAgentsCount = state.board?.agents?.length || 0;
   const activeTotal = working + cliOpen;
   const pillParts: string[] = [
@@ -132,11 +142,16 @@ export function TopBar({
             id="wsSel"
             class="scope-sel"
             aria-label="Workspace scope"
-            title="Filter by workspace folder"
+            title="Filter by workspace folder (auto follows active session)"
             value={workspaceFilter}
             onChange={(e) => onWorkspaceChange((e.target as HTMLSelectElement).value)}
           >
-            <option value="">All workspaces ({workspaces.length})</option>
+            <option value="">
+              {resolvedWsLabel ? `${resolvedWsLabel} (auto)` : 'Auto · workspace'}
+            </option>
+            {workspaces.length > 1 && (
+              <option value="__all__">All workspaces ({workspaces.length})</option>
+            )}
             {workspaces.map((w) => (
               <option key={w} value={w}>
                 {w.split('/').pop() || w}
@@ -155,15 +170,20 @@ export function TopBar({
             onChange={(e) => onSessionChange((e.target as HTMLSelectElement).value)}
           >
             <option value="">
-              Auto · latest active{hs?.available && hs.short_id ? ` (${hs.short_id})` : ''}
+              {autoTitle
+                ? `Auto · ${autoTitle}`
+                : `Auto · latest active${hs?.available && hs.short_id ? ` (${hs.short_id})` : ''}`}
             </option>
-            <option value="__all__">All sessions in folder ({wsRunCount} runs)</option>
+            <option value="__all__">
+              All sessions{resolvedWsLabel && workspaceFilter !== '__all__' ? ` in ${resolvedWsLabel}` : ''} ({wsRunCount})
+            </option>
             {recentSessions.map((rs) => {
-              const title = rs.title.length > 30 ? `${rs.title.slice(0, 30)}…` : rs.title;
+              const dot = rs.running ? '● ' : '';
+              const title = rs.title.length > 26 ? `${rs.title.slice(0, 26)}…` : rs.title;
               const childLabel = rs.child_runs ? ` · ${rs.child_runs}r` : '';
               return (
                 <option key={rs.id} value={rs.id}>
-                  {title} ({rs.short_id}){childLabel}
+                  {dot}{title} ({rs.short_id}){childLabel}
                 </option>
               );
             })}

@@ -65,7 +65,9 @@ function ModStageApp() {
         paramsRef.current.cwd = data.cwd;
       }
 
-      const visibleRuns = data.scoped_runs ?? (workspace ? data.runs.filter((r) => r.cwd === workspace) : data.runs);
+      const visibleRuns =
+        data.scoped_runs ??
+        (workspace && workspace !== '__all__' ? data.runs.filter((r) => r.cwd === workspace) : data.runs);
       const visibleSubs = data.host_subagents ?? [];
       const activeCli = visibleRuns.filter((r) => !classifyRun(r).isCompleted);
       const activeSub = visibleSubs.filter((r) => classifyRun(r).isWorking);
@@ -187,9 +189,16 @@ function ModStageApp() {
     };
     void init();
     const timer = setInterval(() => void refresh(false), 1600);
+    const onWake = () => {
+      if (alive && !document.hidden) void refresh(false);
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
     };
   }, [refresh]);
 
@@ -208,7 +217,7 @@ function ModStageApp() {
 
   const scopedRuns = useMemo(() => {
     if (state.scoped_runs) return state.scoped_runs;
-    return workspaceFilter
+    return workspaceFilter && workspaceFilter !== '__all__'
       ? state.runs.filter((r) => r.cwd === workspaceFilter || r.cwd.startsWith(`${workspaceFilter}/`))
       : state.runs;
   }, [state.scoped_runs, state.runs, workspaceFilter]);
@@ -226,7 +235,7 @@ function ModStageApp() {
     lastSeqRef.current = 0;
     userSelectedRef.current = false;
     userDismissedRef.current = false;
-    paramsRef.current.cwd = ws || '';
+    paramsRef.current.cwd = ws && ws !== '__all__' ? ws : '';
     paramsRef.current.workspace = ws;
     paramsRef.current.sessionId = '';
     paramsRef.current.selectedRun = '';
@@ -244,6 +253,15 @@ function ModStageApp() {
     lastSeqRef.current = 0;
     userSelectedRef.current = false;
     userDismissedRef.current = false;
+    if (sid && sid !== '__all__') {
+      const matched = (state.telemetry?.host_session?.recent_sessions || []).find((rs) => rs.id === sid);
+      const sessWs = matched?.workspace_path || '';
+      if (sessWs && workspaceFilter && workspaceFilter !== '__all__' && workspaceFilter !== sessWs) {
+        paramsRef.current.workspace = sessWs;
+        paramsRef.current.cwd = sessWs;
+        setWorkspaceFilter(sessWs);
+      }
+    }
     paramsRef.current.sessionId = sid;
     paramsRef.current.selectedRun = '';
     setScopePending(true);
@@ -355,7 +373,7 @@ function ModStageApp() {
           sessionId={sessionId}
           scopePending={scopePending}
           onShowAllSessionRuns={() => handleSessionChange('__all__')}
-          onShowAllWorkspaces={() => handleWorkspaceChange('')}
+          onShowAllWorkspaces={() => handleWorkspaceChange('__all__')}
           onStartRun={(args) =>
             runSafely(async () => {
               const effectiveHostSid =
@@ -420,7 +438,7 @@ function ModStageApp() {
       {tab === 'board' && (
         <BoardTab
           board={state.board}
-          boardCwd={workspaceFilter || state.cwd || ''}
+          boardCwd={(workspaceFilter && workspaceFilter !== '__all__' ? workspaceFilter : '') || state.cwd || ''}
           scopedRuns={scopedRuns}
           onRefresh={() => runSafely(() => refresh(false))}
           onPost={(args) =>

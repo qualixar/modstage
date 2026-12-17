@@ -622,7 +622,9 @@ def build_state(
 ) -> dict:
     _maybe_reload_live_modules()
     client = POOL.for_cwd(None)
-    norm_ws = _norm_cwd(workspace) if workspace else ""
+    raw_ws = str(workspace or "").strip()
+    norm_ws = "" if (not raw_ws or raw_ws == "__all__") else _norm_cwd(raw_ws)
+    server_ws = "__all__" if raw_ws == "__all__" else norm_ws
     req_conv_raw = str(conversation_id or "").strip()
     req_cwd = _norm_cwd(cwd) if cwd else ""
 
@@ -635,7 +637,7 @@ def build_state(
         live_runs = []
     else:
         agents = agents_res.get("agents") or []
-        snap = _query_server_telemetry(client, norm_ws, req_conv_raw, req_cwd)
+        snap = _query_server_telemetry(client, server_ws, req_conv_raw, req_cwd)
         if snap is not None:
             used_server_telemetry = True
             bridge_error = ""
@@ -665,7 +667,7 @@ def build_state(
             live_runs,
             HOME,
             owner_surface="antigravity",
-            workspace=norm_ws,
+            workspace=server_ws,
             conversation_id=req_conv_raw,
             cwd=req_cwd,
             default_cwd=POOL.default_cwd(cwd),
@@ -972,8 +974,10 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             return {"content": [{"type": "text", "text": summary}], "structuredContent": clean, "isError": False}
         return {"content": [{"type": "text", "text": "ok"}], "structuredContent": state, "isError": False}
     if name == "app_telemetry":
-        ws = _norm_cwd(args.get("workspace")) if args.get("workspace") else ""
-        work_cwd = ws or _norm_cwd(args.get("cwd")) or POOL.default_cwd(None)
+        raw_ws = str(args.get("workspace") or "").strip()
+        ws = "__all__" if raw_ws == "__all__" else (_norm_cwd(raw_ws) if raw_ws else "")
+        norm_ws_cwd = "" if ws == "__all__" else ws
+        work_cwd = norm_ws_cwd or _norm_cwd(args.get("cwd")) or POOL.default_cwd(None)
         req_conv = str(args.get("conversation_id") or "").strip()
         client = POOL.for_cwd(work_cwd or None)
         snap = _query_server_telemetry(client, ws, req_conv, work_cwd)

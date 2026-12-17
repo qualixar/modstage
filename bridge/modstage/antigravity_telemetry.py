@@ -744,8 +744,9 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
             "workspace_path": r_ws[0] if r_ws else "",
             "steps": r_steps,
             "subagents": int(sub_counts.get(r_cid, 0)),
+            "running": bool(r_run),
         }
-        for r_cid, r_title, r_steps, _rm, r_ws, _run in scoped_rows[:12]
+        for r_cid, r_title, r_steps, _rm, r_ws, r_run in scoped_rows[:12]
     ]
 
     if chosen is None:
@@ -769,6 +770,7 @@ def collect_host_telemetry(workspace: str = "", conversation_id: str = "") -> di
         "selected_conversation_id": req_conv,
         "short_id": cid[:8],
         "title": title or cid[:8],
+        "running": bool(_is_running),
         "workspace": matched_ws,
         "workspace_label": Path(matched_ws).name if matched_ws else "",
         "subagents": int(sub_counts.get(cid, len(subagent_runs))),
