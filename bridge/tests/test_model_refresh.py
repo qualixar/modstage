@@ -102,6 +102,42 @@ class RefreshTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.check_model("muse", "m99")
 
+    def test_antigravity_20_models_survive_capped(self):
+        agy_output = (
+            "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+            "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n"
+            "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+            "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+            "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n"
+            "gemini-4-carbon-high\tGemini 4 Carbon (High)\n"
+            "gemini-4-carbon-low\tGemini 4 Carbon (Low)\n"
+            "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+            "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n"
+            "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n"
+            "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+            "gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n"
+            "gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
+            "gemini-pro-orchestrator-argon\tOrchestrator (Argon)\n"
+            "claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n"
+            "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n"
+            "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
+            "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"
+            "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n"
+            "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n"
+        )
+        models, _ = registry.parse_models("tabbed", agy_output)
+        self.assertEqual(len(models), 20)
+        shown = registry.capped(models)
+        shown_ids = [m["id"] for m in shown]
+        self.assertEqual(len(shown), 20)
+        for expected in (
+            "claude-opus-5-5-high",
+            "claude-sonnet-5-5-low",
+            "claude-sonnet-5-5-medium",
+            "claude-sonnet-5-5-high",
+        ):
+            self.assertIn(expected, shown_ids)
+
 
 class DefaultTest(unittest.TestCase):
     def test_every_agents_own_config_names_its_default(self):

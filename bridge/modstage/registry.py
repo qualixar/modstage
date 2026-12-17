@@ -170,7 +170,7 @@ AGY_RESTART = ("To let it proceed, start a new run with autonomy \"auto\", ideal
 
 # ---- models: asked of each CLI itself, in the background, and asked again when old ----
 
-MAX_MODELS = 16
+MAX_MODELS = 32  # accommodates CLIs like agy that expand effort levels into separate model ids
 MODELS_TTL = 600  # seconds a list is trusted; plans and catalogs change while the bridge stays up
 # agent id -> (command, parser). Agents with no list command offer their default plus any id typed.
 MODEL_SOURCES: dict[str, tuple[list[str], str]] = {
@@ -369,8 +369,9 @@ def capped(models: list[dict]) -> list[dict]:
     seen: dict[str, int] = {}
     out = []
     for m in models:
-        n = seen.get(m["provider"], 0)
-        seen[m["provider"]] = n + 1
+        key = m.get("provider", "")
+        n = seen.get(key, 0)
+        seen[key] = n + 1
         if n < PER_PROVIDER:
             out.append(m)
     return out
