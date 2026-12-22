@@ -164,10 +164,14 @@ class AskPermissionTest(unittest.TestCase):
             out = self.ad.ask_permission({"tool_name": "Bash", "input": {"command": "ls"}})
         self.assertEqual(out["behavior"], "deny")
 
-    def test_an_auto_or_qoder_run_does_not_take_requests(self):
-        _, auto = adapter(autonomy="auto")
-        self.assertEqual(auto.ask_permission({"tool_name": "Bash", "input": {}})["behavior"], "deny")
+    def test_an_auto_run_allows_at_once_and_qoder_does_not_take_requests(self):
+        run, auto = adapter(autonomy="auto")
+        self.assertEqual(auto.ask_permission({"tool_name": "Bash", "input": {}})["behavior"], "allow")
+        self.assertEqual(run.pending, {})
         auto.close()
+        _, qoder = adapter("qoder")
+        self.assertEqual(qoder.ask_permission({"tool_name": "Bash", "input": {}})["behavior"], "deny")
+        qoder.close()
 
     def test_denials_at_turn_end_no_longer_say_restart_with_auto(self):
         self.ad._event({"type": "result", "result": "done", "permission_denials": [{"tool_name": "Bash"}]})

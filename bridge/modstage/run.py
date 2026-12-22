@@ -14,9 +14,13 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+from . import media as media_files
+from . import questions as question_forms
+
 RUNS_DIR = Path(os.environ.get("MODSTAGE_HOME", Path.home() / ".modstage")) / "runs"
 MAX_EVENTS = 4000
 LIVE = ("starting", "running")
+AUTO_QUESTION_S = 60  # nobody may be watching an auto run: a question waits this long, then the agent goes on
 APPROVAL_TIMEOUT_S = float(os.environ.get("MODSTAGE_APPROVAL_TIMEOUT", "600"))
 STUCK_AFTER_S = 300
 
@@ -25,6 +29,11 @@ RUNS: dict[str, "Run"] = {}
 
 # answer(choice) where choice is "allow", "allow_session" or "deny"
 Answer = Callable[[str], None]
+
+
+def asks_person(spec: dict) -> bool:
+    """False for a CLI that cannot ask before a risky step, so refuses it instead (Qoder's print mode)."""
+    return spec.get("approvals") != "cli" or bool(spec.get("prompt_tool_args"))
 
 
 class Run:
@@ -56,6 +65,9 @@ class Run:
         # messages sent while a turn runs that the CLI holds until it ends (agents that cannot steer)
         self.queued = 0
         self.start_images: list[dict] = []  # images handed over with the task, sent with the first turn
+        self.media: list[dict] = []  # pictures, video, sound and 3D files this run made
+        self.commands: list[dict] = []  # slash commands its CLI says it has (commands.entry)
+        self.allowance: dict | None = None  # how much of the plan is used, when the CLI says
         from .registry import _approval_note
         self.approval_note = _approval_note(spec)
         self.status = "starting"
@@ -109,19 +121,52 @@ class Run:
 
     # ---- writes (adapters call these from their reader threads) ----
 
-    def add(self, kind: str, text: str, detail: str | None = None) -> None:
+    def add(self, kind: str, text: str, detail: str | None = None, media: dict | None = None) -> None:
         with self._changed:
             self.seq += 1
             self.last_activity = time.time()
             event = {"seq": self.seq, "ts": self.last_activity, "kind": kind, "text": text[:4000]}
             if detail:
                 event["detail"] = detail[:4000]
+            if media:
+                event["media"] = media
             self.events.append(event)
             del self.events[:-MAX_EVENTS]
             if not self._log.closed:  # a closed run may still hear from its exiting process
                 self._log.write(json.dumps(event) + "\n")
                 self._log.flush()
             self._changed.notify_all()
+        if kind in ("result", "message"):
+            for path in media_files.paths_in(f"{text}\n{detail or ''}", self.cwd, self.started_at):
+                self.add_media(path)
+
+    def add_media(self, path: str, source: str = "") -> dict | None:
+        """Keep a media file this run made and show it in the stream. None when it is not media, or already kept."""
+        found = media_files.describe(path)
+        if not found:
+            return None
+        with self._changed:
+            if len(self.media) >= media_files.MAX_PER_RUN or any(
+                    m["path"] == found["path"] and m["bytes"] == found["bytes"] for m in self.media):
+                return None
+            item = {"id": uuid.uuid4().hex[:10], **found}
+            self.media.append(item)
+        self.add("media", f"{item['kind']} · {item['name']} · {media_files.size_text(item['bytes'])}"
+                 + (f" · {source}" if source else ""), item["path"], media=item)
+        return item
+
+    def add_media_blocks(self, content: object, source: str = "") -> None:
+        """Every picture or sound a tool result carries, inline or as a link to a file."""
+        for data, mime in media_files.blocks(content):
+            saved = media_files.save_inline(self._history_base / "media" / self.id, data, mime)
+            if saved:
+                self.add_media(saved, source)
+        for path in media_files.links(content):
+            self.add_media(path, source)
+
+    def media_item(self, mid: str) -> dict | None:
+        with self._lock:
+            return next((dict(m) for m in self.media if m["id"] == mid), None)
 
     def set(self, **fields) -> None:
         with self._changed:
@@ -203,21 +248,27 @@ class Run:
             self.add("approval", f"auto-allowed: {title}", detail)
             answer("allow")
             return
-        aid = uuid.uuid4().hex[:10]
-        item = {"id": aid, "run_id": self.id, "engine": self.engine, "kind": kind, "title": title[:300],
+        item = {"id": uuid.uuid4().hex[:10], "run_id": self.id, "engine": self.engine, "kind": kind, "title": title[:300],
                 "detail": (detail or "")[:4000], "warning": warning, "asked_at": time.time()}
+        self._wait_for_person(item, answer, (warning + "\n" if warning else "") + (detail or ""))
+
+    def _wait_for_person(self, item: dict, answer: Callable, said: str) -> None:
+        """Put one approval or question in the inbox and start its clock: no answer in time is a deny."""
+        aid = item["id"]
         with self._changed:
             self.pending[aid] = item
             self._answers[aid] = answer
             self._changed.notify_all()
-        self.add("needs-you", title, (warning + "\n" if warning else "") + (detail or ""))
+        self.add("needs-you", item["title"], said)
         # the auto-deny clock: daemon so it never holds the bridge open, cancelled when someone decides
-        timer = threading.Timer(APPROVAL_TIMEOUT_S, lambda: self.decide(aid, "deny", why="no answer in time"))
+        wait = min(AUTO_QUESTION_S, APPROVAL_TIMEOUT_S) if item.get("questions") and self.autonomy == "auto" else APPROVAL_TIMEOUT_S
+        timer = threading.Timer(wait, lambda: self.decide(aid, "deny", why="no answer in time"))
         timer.daemon = True
         self._timers[aid] = timer
         timer.start()
 
-    def decide(self, aid: str, choice: str, why: str = "", by: str = "") -> bool:
+    def _settle(self, aid: str) -> tuple[dict | None, Callable | None]:
+        """Take one item out of the inbox: whoever takes it is the only one to answer it."""
         with self._changed:
             item = self.pending.pop(aid, None)
             answer = self._answers.pop(aid, None)
@@ -225,21 +276,67 @@ class Run:
             self._changed.notify_all()
         if timer is not None:
             timer.cancel()
+        return item, answer
+
+    def request_question(self, title: str, questions: list[dict], answer: Callable[[dict | None], None]) -> None:
+        """An agent asks the person something. Never answered for them, not even in an auto run.
+        answer(None) means it was skipped, or nobody answered in time."""
+        item = {"id": uuid.uuid4().hex[:10], "run_id": self.id, "engine": self.engine, "kind": "question",
+                "title": title[:300], "detail": "\n".join(q["text"] for q in questions)[:4000], "warning": "",
+                "questions": questions, "asked_at": time.time()}
+        self._wait_for_person(item, answer, item["detail"])
+
+    def answer_question(self, aid: str, answers: object, by: str = "") -> bool:
+        """The person's answers. ValueError when they do not fit what was asked; the question then stays open."""
+        with self._lock:
+            item = self.pending.get(aid)
+        if not item or not item.get("questions"):
+            return False
+        checked = question_forms.check(item["questions"], answers)
+        item, answer = self._settle(aid)
         if not item or not answer:
             return False
-        verb = {"allow": "allowed", "allow_session": "allowed for this session"}.get(choice, "denied")
-        who = {
+        said = "; ".join(f"{q['header'] or q['text'][:60]}: {', '.join(checked[q['id']])}" for q in item["questions"] if q["id"] in checked)
+        self.add("approval", f"answered: {said or item['title']}", self._who(by) or None)
+        self._deliver(answer, checked)
+        return True
+
+    @staticmethod
+    def _who(by: str) -> str:
+        return {
             "claude": "decided by the user in Claude chat",
             "panel": "decided by the user in the panel",
             "user": "decided by the user",
             "antigravity": "decided by the user in Antigravity",
         }.get(by, "")
-        self.add("approval", f"{verb}: {item['title']}", "; ".join(x for x in (who, why) if x) or None)
+
+    def _deliver(self, answer: Callable, value: object) -> None:
         try:
-            answer(choice if choice in ("allow", "allow_session") else "deny")
+            answer(value)
         except Exception as exc:  # the agent may have moved on; show it, do not crash
             self.add("warning", f"could not deliver the decision: {exc}")
+
+    def decide(self, aid: str, choice: str, why: str = "", by: str = "") -> bool:
+        item, answer = self._settle(aid)
+        if not item or not answer:
+            return False
+        if item.get("questions"):
+            self.add("approval", f"not answered: {item['title']}", "; ".join(x for x in (self._who(by), why) if x) or None)
+            self._deliver(answer, None)
+            return True
+        verb = {"allow": "allowed", "allow_session": "allowed for this session"}.get(choice, "denied")
+        self.add("approval", f"{verb}: {item['title']}", "; ".join(x for x in (self._who(by), why) if x) or None)
+        self._deliver(answer, choice if choice in ("allow", "allow_session") else "deny")
         return True
+
+    def go_auto(self, on: bool, by: str = "") -> None:
+        """The person switches this run to Auto (what is waiting is allowed) or back to asking."""
+        self.set(autonomy="auto" if on else "ask")
+        self.add("status", "Auto from here: approvals are answered at once" if on else "asks first again", self._who(by) or None)
+        if on:
+            for item in list(self.pending.values()):
+                if not item.get("questions") and not item.get("warning"):
+                    self.decide(item["id"], "allow", why="switched to Auto", by=by)
 
     def send_refusal(self) -> str:
         """Why a message must not go to this run now, or "". A message is never an approval: sending one
@@ -248,6 +345,8 @@ class Run:
             waiting = list(self.pending.values())
         if not waiting:
             return ""
+        if waiting[0].get("questions"):
+            return f"Answer the question above first ({waiting[0]['title']}), or skip it."
         return (f"Answer the approval above first ({waiting[0]['title']}): Allow, Allow for this run or Deny. "
                 "A message is not an approval, and sending one now could cancel the waiting action.")
 
@@ -290,6 +389,8 @@ class Run:
                 "usage": dict(self.usage), "events": self.seq, "error": self.error,
                 "session_id": self.session_id, "pending": list(self.pending.values()),
                 "blocked": self.blocked, "queued": self.queued,
+                "media": [dict(m) for m in self.media[-50:]], "allowance": self.allowance, "commands": len(self.commands),
+                "asks": asks_person(self.spec),
                 "waiting_on_user": bool(self.pending),
                 "touched": self.touched[-50:], "owns": self.owns, "approval_note": self.approval_note, "coordination": self.coordination,
             }

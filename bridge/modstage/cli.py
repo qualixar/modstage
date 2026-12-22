@@ -9,6 +9,7 @@
   modstage-cli doing <working|idle|blocked|needs_human|done> <text...>
 
   modstage-cli ui [--no-open] [--port N]    open the live ModStage web UI in your browser
+  modstage-cli setup [codex|hermes|qoder|opencode|antigravity|all]   add ModStage to the other apps here
   modstage-cli watch [--once]               live terminal TUI to watch, steer, and approve runs
 
 Board commands (require MODSTAGE_RUN_TOKEN, set for every agent ModStage starts).
@@ -80,6 +81,12 @@ def main(argv: list[str]) -> int:
             print(f"modstage-cli: invalid --port {port!r} (expected 0-65535)")
             return 2
         return serve_ui(port=port_num, open_browser=not no_open, cwd=os.getcwd())
+    if cmd == "setup":
+        if os.environ.get("MODSTAGE_RUN_TOKEN"):
+            print("modstage-cli: setup cannot be run from inside an agent run", file=sys.stderr)
+            return 1
+        from .setup_hosts import main as setup
+        return setup(args)
     if cmd == "watch":
         from .tui import run_tui
         args, once = flag(args, "--once", False, False)

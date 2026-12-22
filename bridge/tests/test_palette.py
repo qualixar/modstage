@@ -26,7 +26,7 @@ class PaletteTests(unittest.TestCase):
     @unittest.skipUnless(PALETTE.exists(), "panel sources are not next to the bridge")
     def test_registry_matches_the_panel_palette(self):
         text = PALETTE.read_text()
-        panel = dict(re.findall(r"^\s*(\w+): '(#[0-9A-Fa-f]{6})'", text.split("export const ENGINE")[1].split("}")[0], re.M))
+        panel = dict(re.findall(r"^\s*'?([\w-]+)'?: '(#[0-9A-Fa-f]{6})'", text.split("export const ENGINE")[1].split("}")[0], re.M))
         for a in registry.BUILTIN:
             self.assertEqual(panel.get(a["id"], "").lower(), a["color"].lower(), a["id"])
 

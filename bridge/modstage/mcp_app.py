@@ -12,10 +12,12 @@ each workspace/session owns its own child runs while preserving 37/37 isolation 
 
 from __future__ import annotations
 
+import base64
 import importlib
 import json
 import math
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -30,13 +32,16 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, antigravity_telemetry, history, telemetry_service
+from . import __version__, antigravity_telemetry, history, telemetry_service, uploads
 
 URL = os.environ.get("MODSTAGE_URL", "http://127.0.0.1:47321")
 HOME = Path(os.environ.get("MODSTAGE_HOME", Path.home() / ".modstage"))
 GEMINI_CFG = Path(os.environ.get("GEMINI_CONFIG_DIR", Path.home() / ".gemini" / "config"))
 APP_URI = "ui://modstage/panel.html"
 PROTOCOL = "2025-06-18"
+# the app this server runs in: antigravity (its plugin), or codex, hermes, qoder, opencode (`modstage-cli setup`)
+HOST = re.sub(r"[^a-z]", "", os.environ.get("MODSTAGE_HOST", "antigravity").lower()) or "antigravity"
+MEDIA_CHUNK = 768 * 1024  # bytes per app_media call; the panel puts the pieces together
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _HERE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,7 +61,7 @@ DEFAULT_HTML = _default_html_path()
 _SEND_LOCK = threading.Lock()
 _NONCE_LOCK = threading.Lock()
 _UI_NONCES: deque[str] = deque(maxlen=8)
-_APP_MUTATIONS = frozenset({"app_decide", "app_start", "app_send", "app_interrupt", "app_close", "app_board_post", "app_restart_bridge"})
+_APP_MUTATIONS = frozenset({"app_decide", "app_start", "app_send", "app_interrupt", "app_close", "app_board_post", "app_restart_bridge", "app_upload", "app_settings", "app_autonomy"})
 _RELOAD_LOCK = threading.Lock()
 _MODULE_MTIMES: dict[str, int] = {}
 
@@ -212,6 +217,11 @@ def _fence_text(text: str, limit: int = 1200) -> str:
     return "\n".join(f"  | {ln}" for ln in s.splitlines())
 
 
+def _media_lines(items: list[dict]) -> str:
+    """The files a run made, by path, for the model that asked for them."""
+    return "Files made:\n" + "\n".join(f"- {m.get('kind')}: {m.get('path')}" for m in items[-20:] if isinstance(m, dict))
+
+
 def _validate_loopback_url(url: str) -> str:
     """Reject non-loopback MODSTAGE_URL targets so ~/.modstage/token is never sent off-host."""
     parsed = urllib.parse.urlparse(str(url or "").strip())
@@ -223,14 +233,15 @@ def _validate_loopback_url(url: str) -> str:
 class BridgeClient:
     """In-memory session client for one parent workspace on the local ModStage HTTP bridge."""
 
-    def __init__(self, base_url: str = URL, label: str = ""):
+    def __init__(self, base_url: str = URL, label: str = "", host: str = "antigravity", session_key: str = ""):
         self.base_url = _validate_loopback_url(base_url)
-        self.session_id = f"agy-{uuid.uuid4().hex[:12]}"
+        # the bridge reads the app from this prefix: only an Antigravity window sees Antigravity's own chats
+        self.session_id = f"{'agy' if host == 'antigravity' else host}-{uuid.uuid4().hex[:12]}"
         self.window_secret = secrets.token_hex(24)  # stays in memory only; binds history dismiss across bridge restarts
         self.label = label
-        self.secret = ""
+        self.secret = session_key
         self.peer = ""
-        self.token = ""
+        self.token = self._load_token() if session_key else ""
         self.upgrade_pending = False
         self._upgrade_checked = False
         self._down_until = 0.0
@@ -275,7 +286,7 @@ class BridgeClient:
             if self._health():
                 return
             time.sleep(0.15)
-        raise RuntimeError(f"ModStage bridge did not start on 127.0.0.1:47321 (check {log_path})")
+        raise RuntimeError(f"ModStage bridge did not start on {self.base_url} (check {log_path})")
 
     def _probe_health(self) -> str:
         try:
@@ -408,6 +419,18 @@ class BridgeClient:
                 return self.call(method, path, body, retry=False, timeout=timeout)
             return {"error": f"ModStage bridge unreachable: {exc}"}
 
+    def open_media(self, run_id: str, media_id: str, byte_range: str = ""):
+        """The bridge's own answer (a file response, closed by the caller) for one media file of a run of this session."""
+        self.ensure_session()
+        req = urllib.request.Request(
+            f"{self.base_url}/runs/{urllib.parse.quote(run_id, safe='')}/media/{urllib.parse.quote(media_id, safe='')}",
+            headers={"X-ModStage-Token": self.token, "X-ModStage-Session": self.secret,
+                     **({"Range": byte_range} if byte_range else {})})
+        try:
+            return urllib.request.urlopen(req, timeout=30)
+        except urllib.error.HTTPError as exc:
+            return exc
+
 
 _MAX_WORKSPACES = 64
 _MAX_RUN_ENTRIES = 512
@@ -416,9 +439,10 @@ _MAX_RUN_ENTRIES = 512
 class SessionPool:
     """Unified parent session per Antigravity window, tracking child workspaces."""
 
-    def __init__(self, base_url: str = URL):
+    def __init__(self, base_url: str = URL, host: str = "", session_key: str = ""):
         self.base_url = base_url
-        self.client = BridgeClient(base_url, label="Antigravity")
+        self.host = host or HOST
+        self.client = BridgeClient(base_url, label=self.host.title(), host=self.host, session_key=session_key)
         self._workspaces: list[str] = []
         self._last_cwd: str = ""
         self._run_owners: dict[str, str] = {}
@@ -753,6 +777,7 @@ def build_state(
         "sessions": POOL.sessions_summary(),
         "fetched_at": time.time(),
         "agents": agents,
+        "default_autonomy": str(agents_res.get("default_autonomy") or "ask"),
         "runs": all_runs,
         "scoped_runs": scoped_runs,
         "host_subagents": host_subagents,
@@ -776,12 +801,22 @@ PANE_META = {
 APP_ONLY = {"ui": {"visibility": ["app"]}}
 
 
+def _asked_cwd(args: dict) -> str:
+    """The folder a tool call means: the one it names, else the window's, else (other apps) where the app runs."""
+    return str(args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE") or ("" if POOL.host == "antigravity" else os.getcwd()))
+
+
+def _panel_link(cwd: str | None) -> str:
+    work = _norm_cwd(cwd) or _norm_cwd(os.getcwd())
+    return str(POOL.for_cwd(work).call("POST", "/ui", {"cwd": work}).get("url") or "")
+
+
 def _tools() -> list[dict]:
     return [
         {
             "name": "open_modstage",
             "title": "ModStage",
-            "description": "Open the live ModStage multi-agent panel in Antigravity's side pane or sidebar.",
+            "description": "Open the live ModStage panel: every agent run, its steps, pictures, video, questions and approvals.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -793,7 +828,7 @@ def _tools() -> list[dict]:
         },
         {
             "name": "stage_agents",
-            "description": "List all agents plugged into ModStage (Claude, Codex, Grok, Muse, Qoder, Hermes, OpenCode, Antigravity, Kimi, Qwen Code) with install status, models, and efforts.",
+            "description": "List all agents plugged into ModStage (Claude, Codex, Grok, Muse, Muse Studio, Qoder, Hermes, OpenCode, Antigravity, Kimi, Qwen Code) with install status, models, and efforts.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -802,15 +837,16 @@ def _tools() -> list[dict]:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "engine": {"type": "string", "description": "Agent id: claude, codex, grok, muse, qoder, hermes, opencode, antigravity, kimi, qwen."},
+                    "engine": {"type": "string", "description": "Agent id: claude, codex, grok, muse, muse-studio (pictures, video and 3D on the Muse plan), qoder, hermes, opencode, antigravity, kimi, qwen."},
                     "prompt": {"type": "string", "description": "Task for the agent."},
                     "cwd": {"type": "string", "description": "Working directory."},
                     "model": {"type": "string", "description": "Optional model id."},
                     "effort": {"type": "string", "description": "Optional reasoning effort level."},
                     "label": {"type": "string", "description": "Optional short display label."},
-                    "autonomy": {"type": "string", "enum": ["ask", "auto"], "description": "ask (default) or auto."},
+                    "autonomy": {"type": "string", "enum": ["ask", "auto"], "description": "Leave out: the person's own setting applies. ask = risky steps wait for them, auto = answered at once."},
                     "owns": {"type": "array", "items": {"type": "string"}, "description": "Files or globs this run owns on the board."},
                     "images": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute image file paths."},
+                    "files": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute paths of any other files (video, audio, PDF, large images)."},
                     "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
                 },
                 "required": ["engine", "prompt"],
@@ -853,9 +889,23 @@ def _tools() -> list[dict]:
                     "text": {"type": "string"},
                     "now": {"type": "boolean", "description": "Interrupt current turn and send immediately."},
                     "images": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute image file paths."},
+                    "files": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute paths of any other files (video, audio, PDF, large images)."},
                     "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
                 },
                 "required": ["run_id", "text"],
+            },
+        },
+        {
+            "name": "stage_commands",
+            "description": "List the slash commands and skills a run's own CLI has (/compact, /review, ...). Send one with stage_send as the whole text: \"/name arguments\". Commands that switch approvals off are refused.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string"},
+                    "search": {"type": "string", "description": "Optional word to search names and descriptions."},
+                    "host_session_id": {"type": "string", "description": "Optional Antigravity host conversation id."},
+                },
+                "required": ["run_id"],
             },
         },
         {
@@ -924,10 +974,15 @@ def _tools() -> list[dict]:
         },
         # App-only tools (hidden from the model so live polling and approvals burn zero tokens & require UI interaction)
         {"name": "app_state", "description": "App UI state snapshot", "inputSchema": {"type": "object", "properties": {"cwd": {"type": "string"}, "workspace": {"type": "string"}, "run_id": {"type": "string"}, "after_seq": {"type": "integer"}, "conversation_id": {"type": "string"}}}, "_meta": APP_ONLY},
-        {"name": "app_start", "description": "App UI start run", "inputSchema": {"type": "object", "properties": {"engine": {"type": "string"}, "prompt": {"type": "string"}, "cwd": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"}, "autonomy": {"type": "string"}, "host_session_id": {"type": "string"}}}, "_meta": APP_ONLY},
-        {"name": "app_send", "description": "App UI send message", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "text": {"type": "string"}, "now": {"type": "boolean"}}}, "_meta": APP_ONLY},
+        {"name": "app_start", "description": "App UI start run", "inputSchema": {"type": "object", "properties": {"engine": {"type": "string"}, "prompt": {"type": "string"}, "cwd": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"}, "autonomy": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}, "host_session_id": {"type": "string"}}}, "_meta": APP_ONLY},
+        {"name": "app_send", "description": "App UI send message", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "text": {"type": "string"}, "now": {"type": "boolean"}, "files": {"type": "array", "items": {"type": "string"}}}}, "_meta": APP_ONLY},
+        {"name": "app_media", "description": "App UI read a piece of a run's media file", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "media_id": {"type": "string"}, "offset": {"type": "integer"}}}, "_meta": APP_ONLY},
+        {"name": "app_settings", "description": "App UI change the person's settings", "inputSchema": {"type": "object", "properties": {"autonomy": {"type": "string"}}}, "_meta": APP_ONLY},
+        {"name": "app_autonomy", "description": "App UI switch a run to Auto or back", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "autonomy": {"type": "string"}}}, "_meta": APP_ONLY},
+        {"name": "app_upload", "description": "App UI hand over a file in chunks", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "data": {"type": "string"}, "upload_id": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_interrupt", "description": "App UI interrupt run", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}}, "_meta": APP_ONLY},
-        {"name": "app_decide", "description": "App UI decide approval", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "approval_id": {"type": "string"}, "choice": {"type": "string"}}}, "_meta": APP_ONLY},
+        {"name": "app_decide", "description": "App UI decide approval", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "approval_id": {"type": "string"}, "choice": {"type": "string"}, "answers": {"type": "object"}}}, "_meta": APP_ONLY},
+        {"name": "app_commands", "description": "App UI list a run's slash commands", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "search": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_close", "description": "App UI close run", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_board_post", "description": "App UI post to board", "inputSchema": {"type": "object", "properties": {"cwd": {"type": "string"}, "to": {"type": "string"}, "kind": {"type": "string"}, "wake": {"type": "boolean"}, "body": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_telemetry", "description": "App UI telemetry", "inputSchema": {"type": "object", "properties": {"cwd": {"type": "string"}, "workspace": {"type": "string"}, "conversation_id": {"type": "string"}}}, "_meta": APP_ONLY},
@@ -938,6 +993,8 @@ def _tools() -> list[dict]:
 
 def _caller_conv(meta_conv: str = "", args: dict | None = None) -> str:
     """Derive caller conversation from host _meta, verified RUNNING host_session_id, or pinned host workspace."""
+    if POOL.host != "antigravity":  # each other app starts its own server per session, so the server is the session
+        return f"window:{POOL.client.session_id}"
     if meta_conv and meta_conv != "__all__":
         return meta_conv.strip()
     req_sid = str((args or {}).get("host_session_id") or "").strip()
@@ -970,7 +1027,9 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
         )
         if name == "open_modstage":
             clean = _strip_approval_ids(state)
-            summary = f"ModStage live ({clean['cwd'] or 'no workspace yet'}): {len(clean['runs'])} runs, {len(clean['inbox'])} pending approvals."
+            link = _panel_link(args.get("cwd")) if POOL.host != "antigravity" else ""
+            summary = (f"The full ModStage panel for this session: {link}\nGive the person this link, or open it in your own browser pane. "
+                       "It works once; call open_modstage again for a new one.\n" if link else "") + f"ModStage live ({clean['cwd'] or 'no workspace yet'}): {len(clean['runs'])} runs, {len(clean['inbox'])} pending approvals."
             return {"content": [{"type": "text", "text": summary}], "structuredContent": clean, "isError": False}
         return {"content": [{"type": "text", "text": "ok"}], "structuredContent": state, "isError": False}
     if name == "app_telemetry":
@@ -1017,6 +1076,25 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
         except Exception as exc:
             out = {"error": f"ModStage bridge restart failed: {exc}"}
         return {"content": [{"type": "text", "text": json.dumps(out)}], "structuredContent": out, "isError": bool(out.get("error"))}
+    if name == "app_upload":
+        out = uploads.add_chunk(str(args.get("name") or ""), str(args.get("data") or ""), str(args.get("upload_id") or ""))
+        return {"content": [{"type": "text", "text": str(out.get("error") or "ok")}], "structuredContent": out, "isError": bool(out.get("error"))}
+    if name == "app_media":
+        rid = str(args.get("run_id") or "")
+        if not POOL.allow_run(rid, str(args.get("conversation_id") or "")):
+            return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
+        at = max(0, _safe_int(args.get("offset"), 0))
+        try:
+            with POOL.for_run(rid).open_media(rid, str(args.get("media_id") or ""), f"bytes={at}-{at + MEDIA_CHUNK - 1}") as res:
+                blob = res.read()
+                if res.status != 206:
+                    return {"content": [{"type": "text", "text": "that file is gone"}], "isError": True}
+                total = int((res.headers.get("Content-Range") or "/0").rsplit("/", 1)[1])
+                out = {"data": base64.b64encode(blob).decode(), "mime": res.headers.get("Content-Type"), "bytes": total,
+                       "next": at + len(blob) if at + len(blob) < total else None}
+        except (OSError, ValueError, RuntimeError) as exc:
+            return {"content": [{"type": "text", "text": f"could not read the file: {exc}"}], "isError": True}
+        return {"content": [{"type": "text", "text": "ok"}], "structuredContent": out, "isError": False}
     if name == "stage_decide":
         return {
             "content": [{"type": "text", "text": "Refused: approvals must be decided directly by the user in the ModStage UI panel (app_decide)."}],
@@ -1025,7 +1103,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
     if name == "stage_agents":
         out = POOL.for_cwd(args.get("cwd")).call("GET", "/agents")
     elif name in ("stage_start", "app_start"):
-        raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
+        raw_cwd = _asked_cwd(args)
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""
         if not work_cwd:
             return {"content": [{"type": "text", "text": "cwd is required to start an agent"}], "isError": True}
@@ -1035,7 +1113,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
         # resolve caller conversation identically to stage_status/stage_wait/stage_send,
         # allowing a caller-supplied host_session_id only when conversation_summaries.db
         # independently verifies it is a currently RUNNING top-level desktop conversation.
-        if name == "app_start":
+        if name == "app_start" and POOL.host == "antigravity":
             host_sid = str(args.get("host_session_id") or "").strip()
             if not host_sid or host_sid == "__all__":
                 host_sid = antigravity_telemetry.active_conversation_id(work_cwd) or _caller_conv("")
@@ -1055,6 +1133,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             **({"autonomy": args["autonomy"]} if args.get("autonomy") else {}),
             **({"owns": args["owns"]} if args.get("owns") else {}),
             **({"images": args["images"]} if args.get("images") else {}),
+            **({"files": args["files"]} if args.get("files") else {}),
             **({"host_session_id": host_sid} if host_sid else {}),
         })
         if out.get("id") and not out.get("error"):
@@ -1080,6 +1159,8 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
                 if ev_tail:
                     ev_txt = "\n".join(f"[{e.get('seq')}] {e.get('kind')}: {e.get('text', '')}" for e in ev_tail)
                     lines.append("Recent events (untrusted):\n" + _fence_text(ev_txt, 1500))
+                if out.get("media"):
+                    lines.append(_media_lines(out["media"]))
                 if final_txt:
                     lines.append("Agent output (untrusted):\n" + _fence_text(final_txt))
                 return {"content": [{"type": "text", "text": "\n".join(lines)}], "structuredContent": out, "isError": False}
@@ -1108,6 +1189,8 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             if args.get("detail") and out.get("new_events"):
                 ev_txt = "\n".join(f"[{e.get('seq')}] {e.get('kind')}: {e.get('text', '')}" for e in (out.get("new_events") or [])[-20:])
                 parts.append(f"Run {out.get('id')} ({out.get('status')}) recent events (untrusted):\n{_fence_text(ev_txt, 1500)}")
+            if out.get("media"):
+                parts.append(_media_lines(out["media"]))
             if out.get("final_text"):
                 parts.append(f"Run {out.get('id')} ({out.get('status')}):\n{_fence_text(out.get('final_text') or '')}")
             if parts:
@@ -1122,7 +1205,18 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             "text": args.get("text", ""),
             "now": bool(args.get("now")),
             **({"images": args["images"]} if args.get("images") else {}),
+            **({"files": args["files"]} if args.get("files") else {}),
         })
+    elif name in ("stage_commands", "app_commands"):
+        rid = str(args.get("run_id") or "")
+        is_model = name == "stage_commands"
+        conv = _caller_conv(meta_conv, args) if is_model else str(args.get("conversation_id") or "")
+        if not POOL.allow_run(rid, conv, strict=is_model):
+            return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
+        q = urllib.parse.urlencode({"search": str(args.get("search") or "")})
+        out = POOL.for_run(rid, args.get("cwd")).call("GET", f"/runs/{urllib.parse.quote(rid)}/commands?{q}")
+        if is_model and isinstance(out.get("commands"), list):
+            out["commands"] = out["commands"][:60]
     elif name == "app_decide":
         rid = str(args.get("run_id") or "")
         conv = str(args.get("conversation_id") or "")
@@ -1131,7 +1225,15 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
         by_surface = _trusted_surface if _trusted_surface in ("web", "tui", "antigravity") else "antigravity"
         out = POOL.for_run(rid, args.get("cwd")).call("POST", f"/runs/{urllib.parse.quote(rid)}/decide", {
             "approval_id": args.get("approval_id"), "choice": args.get("choice"), "by": by_surface,
+            **({"answers": args["answers"]} if isinstance(args.get("answers"), dict) else {}),
         })
+    elif name == "app_settings":
+        out = POOL.for_cwd(None).call("POST", "/settings", {"autonomy": args.get("autonomy")})
+    elif name == "app_autonomy":
+        rid = str(args.get("run_id") or "")
+        if not POOL.allow_run(rid, str(args.get("conversation_id") or "")):
+            return {"content": [{"type": "text", "text": f"Refused: run {rid} belongs to another conversation"}], "isError": True}
+        out = POOL.for_run(rid).call("POST", f"/runs/{urllib.parse.quote(rid)}/autonomy", {"autonomy": args.get("autonomy"), "by": _trusted_surface or "antigravity"})
     elif name in ("stage_interrupt", "app_interrupt"):
         rid = str(args.get("run_id") or "")
         is_model = name == "stage_interrupt"
@@ -1158,13 +1260,13 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
                 history.dismiss_run(HOME, rid)
                 out = {"ok": "dismissed archived run"}
     elif name == "stage_board":
-        raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
+        raw_cwd = _asked_cwd(args)
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""
         if not work_cwd:
             return {"content": [{"type": "text", "text": "cwd is required for stage_board"}], "isError": True}
         out = POOL.for_cwd(work_cwd).call("POST", "/claude/board_read", {"cwd": work_cwd})
     elif name in ("stage_post", "app_board_post"):
-        raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
+        raw_cwd = _asked_cwd(args)
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""
         if not work_cwd:
             return {"content": [{"type": "text", "text": "cwd is required to post to board"}], "isError": True}
@@ -1177,7 +1279,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             "body": args.get("body") or "",
         })
     elif name == "stage_claim":
-        raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
+        raw_cwd = _asked_cwd(args)
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""
         if not work_cwd:
             return {"content": [{"type": "text", "text": "cwd is required for stage_claim"}], "isError": True}
@@ -1189,7 +1291,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             **({"reason": args["reason"]} if args.get("reason") else {}),
         })
     elif name == "stage_release":
-        raw_cwd = args.get("cwd") or os.environ.get("ANTIGRAVITY_WORKSPACE")
+        raw_cwd = _asked_cwd(args)
         work_cwd = _norm_cwd(raw_cwd) if raw_cwd else ""
         if not work_cwd:
             return {"content": [{"type": "text", "text": "cwd is required for stage_release"}], "isError": True}
@@ -1221,6 +1323,11 @@ def _dispatch_tool(mid, params: dict) -> None:
 
 
 def main() -> None:
+    if os.environ.get("MODSTAGE_RUN_TOKEN"):
+        # inside an agent ModStage started, whose own settings also list this server: give it the board tools, not
+        # the ones that start more agents
+        from . import mcp_stdio
+        return mcp_stdio.main()
     pool = ThreadPoolExecutor(max_workers=24)
     try:
         for line in sys.stdin:

@@ -5,6 +5,7 @@ export const ENGINE: Record<string, string> = {
   claude: '#F28B6E', // coral
   codex: '#4C9BFF', // blue
   muse: '#A77BFF', // violet
+  'muse-studio': '#E879F9', // orchid
   grok: '#F5B93A', // amber
   antigravity: '#2EC4B6', // teal
   kimi: '#FF6B9D', // pink

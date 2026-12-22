@@ -211,6 +211,29 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .ev.thinking { border-left-color: var(--tx3); color: var(--tx2); font-style: italic; }
 .ev.error, .ev.denied { border-left-color: var(--bad); background: var(--bad-bg); }
 .ev.warning, .ev.approval { border-left-color: var(--warn); background: var(--warn-bg); }
+.ev.media { border-left-color: var(--accent); }
+.media { margin: 6px 0 0; display: grid; gap: 6px; max-width: 420px; }
+.media.big { max-width: 100%; }
+.media img, .media video { display: block; width: 100%; max-height: 420px; object-fit: contain; border-radius: 8px; background: var(--bg); border: 1px solid var(--bd); }
+.media.big img { max-height: none; }
+.media audio { width: 100%; }
+.media-pic { padding: 0; border: 0; background: none; cursor: zoom-in; }
+.media.big .media-pic { cursor: zoom-out; }
+.media-wait { padding: 14px; border: 1px dashed var(--bd); border-radius: 8px; color: var(--tx2); }
+.media figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--tx2); }
+.media figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-path { font-family: var(--mono); font-size: 11px; user-select: all; }
+.auto-switch { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; margin-bottom: 8px; cursor: pointer; }
+.auto-switch input { margin-top: 2px; flex-shrink: 0; }
+.ask { border: 0; padding: 0; margin: 4px 0; display: grid; gap: 6px; min-width: 0; }
+.ask legend { padding: 0; margin-bottom: 4px; overflow-wrap: anywhere; }
+.cmds { list-style: none; margin: 0; padding: 4px; max-height: 220px; overflow-y: auto; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2, var(--bg)); font-size: 12px; }
+.cmds li { padding: 5px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmds li.on, .cmds li:hover { background: var(--bg3); }
+.cmds em { color: var(--tx3); }
+.cmds span { color: var(--tx2); }
+.attach-row { flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill-x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 5px; font: inherit; }
 .ev details { margin-top: 4px; }
 .ev summary { cursor: pointer; font-family: var(--mono); font-size: 11px; color: var(--tx2); user-select: none; }
 .ev pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 11px; color: var(--tx); background: var(--bg); padding: 6px; border-radius: 6px; border: 1px solid var(--bd); max-height: 200px; overflow-y: auto; }

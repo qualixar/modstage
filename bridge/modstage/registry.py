@@ -30,17 +30,21 @@ HOME = Path(os.environ.get("MODSTAGE_HOME", Path.home() / ".modstage"))
 
 # steer: "native" = a message joins the running turn; "queue" = it runs after the turn ends.
 BUILTIN: list[dict] = [
-    {"id": "codex", "name": "Codex", "protocol": "codex-app-server", "command": ["codex", "app-server"],
+    {"id": "codex", "name": "Codex", "makes": ["image"], "protocol": "codex-app-server", "command": ["codex", "app-server"],
      "color": "#4C9BFF", "steer": "native", "model_args": []},
     {"id": "muse", "name": "Muse", "protocol": "muse-msp", "command": ["muse", "serve"],
      "color": "#A77BFF", "steer": "native", "model_args": ["--model", "{model}"]},
-    {"id": "grok", "name": "Grok", "protocol": "acp", "command": ["grok", "agent", "stdio"],
+    {"id": "muse-studio", "name": "Muse Studio", "protocol": "muse-exec", "command": ["muse", "exec", "--json"],
+     "vendor": "muse", "makes": ["image", "video", "3d"],
+     # `never` = never stop to ask (nobody could answer); in ask mode it gets no shell, so it can only make media
+     "ask_args": ["--approval-mode", "never", "--disable-shell"], "auto_args": ["--trust-workspace", "--approval-mode", "never"],
+     "approvals": "cli", "color": "#E879F9", "steer": "queue", "model_args": ["--model", "{model}"]},
+    {"id": "grok", "name": "Grok", "makes": ["image", "video"], "protocol": "acp", "command": ["grok", "agent", "stdio"],
      "color": "#F5B93A", "steer": "queue", "model_args": ["-m", "{model}"], "model_args_before": 2,
      "effort_args": ["--effort", "{effort}"], "efforts": ["low", "medium", "high"]},
-    {"id": "antigravity", "name": "Antigravity", "protocol": "stream-json",
-     "command": ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="],
-     "auto_args": ["--dangerously-skip-permissions"], "approvals": "cli", "ask_readonly": "agy-project",
-     "color": "#2EC4B6", "steer": "queue", "model_args": ["--model", "{model}"], "model_args_before": 1},
+    {"id": "antigravity", "name": "Antigravity", "makes": ["image"], "protocol": "acp", "command": ["agy", "acp"],
+     "auto_args": ["--dangerously-skip-permissions"], "color": "#2EC4B6", "steer": "queue", "model_args": [],
+     "model_via": "acp-config"},
     {"id": "kimi", "name": "Kimi", "protocol": "acp", "command": ["kimi", "acp"],
      "color": "#FF6B9D", "steer": "queue", "model_args": ["-m", "{model}"], "model_args_before": 1},
     {"id": "qwen", "name": "Qwen Code", "protocol": "acp", "command": ["qwen", "--acp"],
@@ -59,17 +63,42 @@ BUILTIN: list[dict] = [
     {"id": "qoder", "name": "Qoder", "protocol": "cli-stream",
      "command": ["qodercli", "--output-format", "stream-json"],
      "auto_args": ["--permission-mode", "bypass_permissions"], "ask_args": ["--permission-mode", "dont_ask"],
+     "attach_args": ["--attachment", "{path}"],
      "keep_user_mcp": True,  # add ModStage's server to the user's own (memory, decision tools), do not replace them
      "approvals": "cli", "color": "#D4E157", "steer": "queue",
      "model_args": ["-m", "{model}"], "effort_args": ["--reasoning-effort", "{effort}"],
      "efforts": ["low", "medium", "high", "xhigh", "max"]},
 ]
 
+# An agy from before `agy acp`: its print mode, which cannot ask for permission, take a picture or be interrupted.
+AGY_PRINT = {"protocol": "stream-json",
+             "command": ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="],
+             "approvals": "cli", "ask_readonly": "agy-project", "model_args": ["--model", "{model}"], "model_args_before": 1,
+             "makes": []}
+_agy_acp: dict[tuple, bool] = {}  # (path, modified) of the agy asked -> whether it has `acp`
+
+
+def _agy_has_acp() -> bool:
+    """Asked once per installed agy. True when agy is missing: a fresh install has it."""
+    exe = shutil.which("agy")
+    if not exe:
+        return True
+    try:
+        key = (exe, os.stat(exe).st_mtime)
+        if key not in _agy_acp:
+            out = subprocess.run([exe, "acp", "--help"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+            _agy_acp[key] = "Agent Client Protocol" in out.stdout + out.stderr
+        return _agy_acp[key]
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+
 # How to get each CLI when it is missing: shown in the panel, by stage_agents and in the "not installed" error.
 # Each install URL or package was checked live on 18 Oct 2026 (scripts fetched; npm names resolved).
 INSTALL = {
     "codex": "npm install -g @openai/codex",
     "muse": "curl -fsSL https://dev.meta.ai/install.sh | bash",
+    "muse-studio": "curl -fsSL https://dev.meta.ai/install.sh | bash",
     "grok": "curl -fsSL https://x.ai/cli/install.sh | bash",
     "antigravity": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     "kimi": "see https://github.com/MoonshotAI/kimi-cli",
@@ -97,6 +126,8 @@ def not_installed(spec: dict) -> str:
 
 def load() -> dict[str, dict]:
     agents = {a["id"]: dict(a) for a in BUILTIN}
+    if not _agy_has_acp():
+        agents["antigravity"].update(AGY_PRINT)
     path = HOME / "agents.json"
     if path.exists():
         try:
@@ -110,7 +141,7 @@ def load() -> dict[str, dict]:
                 agents.pop(entry["id"], None)
                 continue
             merged = {**agents.get(entry["id"], {"steer": "queue", "color": "#CDD6F4", "model_args": []}), **entry}
-            if merged.get("protocol") not in ("acp", "codex-app-server", "muse-msp", "stream-json", "cli-stream") or not merged.get("command"):
+            if merged.get("protocol") not in ("acp", "codex-app-server", "muse-msp", "muse-exec", "stream-json", "cli-stream") or not merged.get("command"):
                 continue
             agents[entry["id"]] = merged
     return agents
@@ -148,6 +179,9 @@ def _approval_note(spec: dict) -> str:
             return ""
         if block.get("mode") in ("off", "yolo", "never"):
             return f"approvals are off in {cfg} (approvals.mode: {block['mode']}); ModStage cannot ask you first"
+    if spec["id"] == "muse-studio":
+        return ("makes pictures, video and 3D on your Muse plan. It does not ask before each file; in ask mode it has no "
+                "shell. One image is about 1% of the 5-hour window and a 10-second clip about 8% (measured on the High plan)")
     if spec.get("approvals") == "cli":
         if spec.get("ask_readonly") == "agy-project":
             return AGY_NOTE
@@ -406,7 +440,7 @@ def _configured_default(agent_id: str, models: list[dict] | None = None) -> str:
             for line in (home / ".codex" / "config.toml").read_text().splitlines():
                 if line.strip().startswith("model ") or line.strip().startswith("model="):
                     return line.split("=", 1)[1].strip().strip('"')
-        if agent_id == "muse":
+        if agent_id in ("muse", "muse-studio"):
             return str(_read_json(home / ".config" / "muse" / "settings.json").get("model") or "")
         if agent_id == "antigravity":
             label = str(_read_json(home / ".gemini" / "antigravity-cli" / "settings.json").get("model") or "")
@@ -571,7 +605,7 @@ def _fetch_models(agent_id: str) -> None:
             models, default = kimi_catalog((Path.home() / ".kimi" / "config.toml").read_text())
         except (OSError, ValueError):
             pass
-    elif agent_id == "muse" and shutil.which("muse"):
+    elif agent_id in ("muse", "muse-studio") and shutil.which("muse"):
         try:
             models, default = _muse_models()
         except Exception:
@@ -678,6 +712,7 @@ _DOCTOR_LOCK = threading.Lock()
 
 
 def _probe_one(spec: dict) -> dict:
+    from .run import asks_person
     exe = shutil.which(spec["command"][0])
     version = ""
     if exe:
@@ -694,6 +729,7 @@ def _probe_one(spec: dict) -> dict:
         "logged_in": logged_in, "auth_hint": auth_hint, "login_cmd": login_cmd,
         "command": " ".join(spec["command"]), "note": _approval_note(spec),
         "install": install_hint(spec),
+        "makes": list(spec.get("makes") or []), "asks": asks_person(spec),
         "takes_model": bool(spec.get("model_args")) or spec["protocol"] == "codex-app-server"
         or bool(spec.get("model_via")),
         **_listing(spec["id"]),

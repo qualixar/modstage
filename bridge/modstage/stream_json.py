@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import threading
+import time
 
-from .coordination import agent_env, brief
+from .coordination import agent_env, brief, dropped_keys
 from . import agy_project
-from .images import NoImages
-from .registry import AGY_RESTART, argv
+from .images import attached, with_paths
+from .registry import AGY_RESTART, HOME, argv
 from .run import Run
 
 
@@ -51,10 +53,6 @@ READONLY_BRIEF = ("This run is read-only and nobody can approve anything: you ma
                   "task needs them, say so in your answer.")
 
 
-NO_IMAGES = ("Antigravity's print mode takes text only: ModStage has no verified way to hand agy an image. "
-             "Describe it in words, or use Codex, Muse, Kimi, Qwen Code or OpenCode for images.")
-
-
 class StreamJsonAdapter:
     def __init__(self, run: Run):
         self.run = run
@@ -69,38 +67,36 @@ class StreamJsonAdapter:
         self.texts: list[str] = []  # turns sent and not yet finished; [0] is the running one
         self.restarts_to_interrupt = True
         cmd = argv(run.spec, run.model)
+        self.inbox = HOME / "attachments" / run.id  # copies of files handed to a read-only run, which may read here
         self.project = ""  # the per-run read-only agy project, removed when the process ends
         if run.autonomy == "auto":
             cmd += list(run.spec.get("auto_args") or [])
         elif run.spec.get("ask_readonly") == "agy-project":
             try:
-                self.project = agy_project.create(run.id, run.cwd)
+                self.project = agy_project.create(run.id, run.cwd, extra=[str(self.inbox)])
                 cmd += ["--project", self.project]
             except OSError as exc:
                 run.add("warning", f"could not set up read-only access for agy ({exc}); in ask mode it will refuse "
                                    "web reads too")
         self.proc = subprocess.Popen(cmd, cwd=run.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True, bufsize=1,
-                                     env={**os.environ, "NO_COLOR": "1", **agent_env(run)})
+                                     env={**{k: v for k, v in os.environ.items() if k not in dropped_keys(run)},
+                                          "NO_COLOR": "1", **agent_env(run)})
         self._write = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._drain_err, daemon=True).start()
 
     def start(self) -> None:
-        if self.run.start_images:
-            raise NoImages(NO_IMAGES)
         readonly = f"\n\n{READONLY_BRIEF}" if self.project else ""
-        self._turn(f"{brief(self.run)}{readonly}\n\nTask:\n{self.run.prompt}")
+        self._turn(f"{brief(self.run)}{readonly}\n\nTask:\n{with_paths(self.run.prompt, self._reachable(self.run.start_images))}")
 
     def queued_texts(self) -> list[str]:
         return self.texts[1:]
 
     def send(self, text: str, images: list[dict] | None = None) -> str:
-        if images:
-            raise NoImages(NO_IMAGES)
-        self.run.add("you", text)
+        self.run.add("you", text + attached(images))
         queued = self.run.status == "running"
-        self._turn(text)
+        self._turn(with_paths(text, self._reachable(images)))
         return "queued: it runs when the current turn ends" if queued else "started a new turn"
 
     def interrupt(self) -> str:
@@ -121,7 +117,21 @@ class StreamJsonAdapter:
                 self.proc.kill()
         self._drop_project()
 
+    def _reachable(self, files: list[dict] | None) -> list[dict]:
+        """Files this run can open: a read-only run may read only its folder and its inbox, so others are copied there."""
+        out = []
+        root = os.path.realpath(self.run.cwd) + os.sep
+        for i, f in enumerate(files or []):
+            if self.project and not f["path"].startswith(root):
+                self.inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+                copy = self.inbox / f"{int(time.time())}-{i}-{os.path.basename(f['path'])}"
+                shutil.copyfile(f["path"], copy)
+                f = {**f, "path": os.path.realpath(copy)}
+            out.append(f)
+        return out
+
     def _drop_project(self) -> None:
+        shutil.rmtree(self.inbox, ignore_errors=True)
         if self.project:
             agy_project.remove(self.project)
             self.project = ""

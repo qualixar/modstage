@@ -2,11 +2,46 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+from pathlib import Path
 
 BRIDGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(BRIDGE_DIR, "modstage-cli")
+
+
+# The API keys each CLI would use instead of its own sign-in. With one of these set, some CLIs quietly bill the
+# API ("META_API_KEY always takes priority over the account login") although the person pays for a plan.
+OWN_KEYS = {"codex": ("OPENAI_API_KEY", "CODEX_API_KEY"), "muse": ("META_API_KEY",),
+            "grok": ("XAI_API_KEY", "GROK_CODE_XAI_API_KEY")}
+
+
+def _on_a_plan(vendor: str) -> bool:
+    """True when this CLI is signed in to an account, read from the shape of its login file (never its secrets)."""
+    home = Path.home()
+    try:
+        if vendor == "codex":
+            data = json.loads((Path(os.environ.get("CODEX_HOME") or home / ".codex") / "auth.json").read_text())
+            return bool(data.get("tokens")) and data.get("auth_mode") != "apikey"
+        if vendor == "muse":
+            data = json.loads((home / ".config" / "muse" / "auth.json").read_text())
+            return any(p.get("subs_active") for p in (data.get("providers") or {}).values() if isinstance(p, dict))
+        if vendor == "grok":
+            data = json.loads((Path(os.environ.get("GROK_HOME") or home / ".grok") / "auth.json").read_text())
+            return any(isinstance(v, dict) and v.get("refresh_token") for v in data.values())
+    except (OSError, ValueError, AttributeError):
+        pass
+    return False
+
+
+def dropped_keys(run) -> tuple[str, ...]:
+    """The vendor's own API keys, kept out of a CLI that is signed in to a plan, so a run is paid by the plan.
+    `"api_keys": "keep"` on the agent in ~/.modstage/agents.json passes them on."""
+    vendor = str(run.spec.get("vendor") or run.engine)
+    if run.spec.get("api_keys") == "keep" or not _on_a_plan(vendor):
+        return ()
+    return tuple(k for k in OWN_KEYS.get(vendor, ()) if os.environ.get(k))
 
 
 def agent_env(run) -> dict[str, str]:

@@ -58,7 +58,7 @@ class FakeRpc:
     replies: dict = {}
     image = True
 
-    def __init__(self, argv, cwd, on_notify, on_request, on_exit, on_stderr, jsonrpc=False, env=None):
+    def __init__(self, argv, cwd, on_notify, on_request, on_exit, on_stderr, jsonrpc=False, env=None, drop=()):
         self.argv, self.cwd = list(argv), cwd
         self.on_notify, self.on_request, self.on_exit = on_notify, on_request, on_exit
         self.proc = FakeProc()
@@ -100,6 +100,8 @@ REPLIES = {
 
 
 def spec(agent: str) -> dict:
+    if agent == "antigravity-print":  # an agy from before `agy acp`
+        return {**registry.load()["antigravity"], **registry.AGY_PRINT}
     return dict(registry.load()[agent])
 
 

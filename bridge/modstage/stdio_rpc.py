@@ -11,15 +11,44 @@ from typing import Callable
 Handler = Callable[[dict], None]
 
 
+def _trace_file(name: str, pid: int):
+    """With MODSTAGE_TRACE set to a folder, every protocol message is also written there, for a bug report.
+    Off by default: it holds whole conversations."""
+    folder = os.environ.get("MODSTAGE_TRACE")
+    if not folder:
+        return None
+    path = os.path.join(folder, f"{os.path.basename(name)}-{pid}.log")
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8")
+    except OSError:
+        return None
+
+
+def error_text(error) -> str:
+    """A JSON-RPC error with the reason some CLIs keep in `data`: Grok says "Internal error" and puts "usage balance
+    exhausted" there."""
+    if not isinstance(error, dict):
+        return str(error)
+    said, data = str(error.get("message") or "error"), error.get("data")
+    if isinstance(data, dict):
+        data = data.get("message") or data.get("error") or data.get("details") or json.dumps(data)
+    if data and str(data) not in said:
+        said += f" ({str(data)[:600]})"
+    return said
+
+
 class StdioRpc:
     def __init__(self, argv: list[str], cwd: str, on_notify: Handler, on_request: Handler,
                  on_exit: Callable[[int], None], on_stderr: Callable[[str], None], jsonrpc: bool = False,
-                 env: dict[str, str] | None = None):
+                 env: dict[str, str] | None = None, drop: tuple[str, ...] = ()):
         self.proc = subprocess.Popen(
             argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, bufsize=1, env={**os.environ, "NO_COLOR": "1", **(env or {})},
+            text=True, bufsize=1, env={**{k: v for k, v in os.environ.items() if k not in drop}, "NO_COLOR": "1", **(env or {})},
         )
         self._jsonrpc = jsonrpc
+        self._hide = [v for k, v in (env or {}).items() if k.endswith("_TOKEN") and v]
+        self._trace = _trace_file(argv[0], self.proc.pid)
         self._next_id = 0
         self._pending: dict[int, dict] = {}
         self._cv = threading.Condition()
@@ -33,8 +62,16 @@ class StdioRpc:
         if self._jsonrpc:
             message = {"jsonrpc": "2.0", **message}
         with self._write_lock:
+            self._note(">", json.dumps(message))
             self.proc.stdin.write(json.dumps(message) + "\n")
             self.proc.stdin.flush()
+
+    def _note(self, way: str, line: str) -> None:
+        if self._trace is not None:
+            for secret in self._hide:
+                line = line.replace(secret, "[run token]")
+            self._trace.write(f"{way} {line}\n")
+            self._trace.flush()
 
     def notify(self, method: str, params: dict | None = None) -> None:
         self.send({"method": method, **({"params": params} if params is not None else {})})
@@ -51,7 +88,7 @@ class StdioRpc:
         if reply is None:
             raise RuntimeError(f"{method}: the agent exited")
         if "error" in reply:
-            raise RuntimeError(f"{method}: {reply['error'].get('message', reply['error'])}")
+            raise RuntimeError(f"{method}: {error_text(reply['error'])}")
         return reply.get("result") or {}
 
     def answer(self, rid, result=None, error: str | None = None) -> None:
@@ -73,6 +110,7 @@ class StdioRpc:
             line = line.strip()
             if not line:
                 continue
+            self._note("<", line)
             try:
                 msg = json.loads(line)
             except json.JSONDecodeError:

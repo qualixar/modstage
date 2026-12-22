@@ -271,15 +271,20 @@ def _image() -> dict:
 
 
 def check_images(t, agent):
-    """An image reaches the CLI in its own protocol shape, or is refused with a reason: never dropped."""
+    """An image reaches the CLI in its own protocol shape, or by its path when the CLI takes text only: never dropped."""
     def body(h):
         h.started()
         h.end_turn()
         pic = _image()
         if agent in NO_IMAGE_INPUT:
-            with t.assertRaises(ValueError) as caught:
-                h.adapter.send("what is in this?", images=[pic])
-            t.assertIn("image", str(caught.exception))
+            h.adapter.send("what is in this?", images=[pic])
+            if h.protocol == "acp":
+                h.end_turn()
+                blocks = [p for m, p in h.rpc.calls if m == "session/prompt"][-1]["prompt"]
+                t.assertEqual([b["type"] for b in blocks], ["text"])
+                t.assertIn(pic["path"], blocks[0]["text"])
+            else:  # a read-only agy may open only its folder and its inbox, so it is given a copy there
+                t.assertRegex(h.proc.lines()[-1]["message"]["content"], r"attachments/\w+/\d+-0-shot\.png \(image/png\)")
             return
         h.adapter.send("what is in this?", images=[pic])
         if h.protocol == "codex-app-server":
@@ -295,7 +300,7 @@ def check_images(t, agent):
     _with(agent, body)
 
 
-NO_IMAGE_INPUT = {"grok", "antigravity"}
+NO_IMAGE_INPUT = {"grok"}
 
 
 CHECKS = {c: globals()[f"check_{c}"] for c in CONTROLS}
@@ -304,35 +309,26 @@ CHECKS = {c: globals()[f"check_{c}"] for c in CONTROLS}
 
 DEGRADED = {
     **{(a, "steer"): "CLI has no mid-turn input; the message queues until the turn ends" for a in QUEUE_STEER},
+    ("grok", "images"): "Grok up to 1.0.112 takes no picture inside a message (promptCapabilities.image = false): ModStage names the "
+                        "file's path. Grok 1.0.116 says true and gets the picture itself (read at every start)",
     ("grok", "approval"): "the round trip works, but Grok's own config (permission_mode = always-approve) means it "
                           "never asks; the launcher says so before Start",
     ("hermes", "model"): "`hermes acp` has no model flag: ModStage sets the model with ACP session/set_model from the "
                          "availableModels that session/new returns (checked live)",
     ("opencode", "model"): "`opencode acp` has no model flag: ModStage sets ACP's `model` config option after "
                            "session/new (verified live: session/set_config_option switched it)",
-    ("antigravity", "long_turn"): "agy streams no thinking text, only step events: the panel shows 'thinking' and "
-                                  "stays fresh, but cannot show what it is thinking",
-    ("antigravity", "queued"): "'Interrupt and send now' restarts agy (it has no cancel) with a recap plus the queued message",
-    ("antigravity", "interrupt"): "agy has no cancel: ModStage stops the process; the next message restarts it with a recap",
     **{(a, "effort"): "set through ACP when the CLI advertises a thought-level setting; it warns and runs on its own "
                       "default when it does not. Not yet confirmed which of these CLIs advertise one" for a in ("kimi", "qwen")},
     ("codex", "edit_diff"): "each change's `diff` field from the app-server's fileChange item; the field name is the "
                             "protocol's as documented, not yet confirmed against the real CLI (run scripts/smoke_real_cli.py)",
     **{(a, "edit_diff"): "the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed "
-                         "against each real CLI (run scripts/smoke_real_cli.py)" for a in ("grok", "kimi", "qwen", "opencode", "hermes")},
+                         "against each real CLI (run scripts/smoke_real_cli.py)" for a in ("grok", "antigravity", "kimi", "qwen", "opencode", "hermes")},
     ("muse", "edit_diff"): "built from the edit tool's own arguments (replace old/new text, or the whole new file); an edit "
                            "tool with another argument shape shows the file name only",
-    ("antigravity", "edit_diff"): "built from the edit tool's own parameters (target/replacement content, or the whole new "
-                                  "file); a tool with another parameter shape shows the file name only",
     **{(a, "resume"): "restarts a fresh process with a recap of the run, not the CLI's own session resume" for a in BRIDGE_AGENTS},
 }
 NA = {
-    ("antigravity", "approval"): "headless agy cannot ask (it refuses and reports denied_actions). Ask runs are read-only "
-                                 "through a per-run agy project (web reads, web search, files in cwd); ModStage shows each "
-                                 "refusal, marks the run blocked with the way out (autonomy auto), and says so before Start",
     **{(a, "queued"): "steers natively; nothing queues" for a in NATIVE_STEER},
-    ("grok", "images"): "Grok's ACP initialize says promptCapabilities.image = false: ModStage refuses with that reason",
-    ("antigravity", "images"): "agy's print mode takes text only (no verified image input): ModStage refuses with a reason",
     ("opencode", "effort"): "`opencode acp` advertises only `model` and `mode` (checked live): there is no effort setting to apply. "
                             "ModStage offers none; an effort asked for anyway is refused. Its models do list `variants` for `opencode run`",
     ("hermes", "effort"): "hermes acp advertises no thinking-effort setting; ModStage offers none and refuses one asked for",
@@ -340,7 +336,7 @@ NA = {
                                "ModStage refuses an effort for it and says so",
 }
 # n/a cells whose check asserts the honest label (the rest have nothing to run)
-NA_CHECKED = {("antigravity", "approval"), ("grok", "images"), ("antigravity", "images"), ("antigravity", "effort"), ("opencode", "effort"), ("hermes", "effort")}
+NA_CHECKED = {("antigravity", "effort"), ("opencode", "effort"), ("hermes", "effort")}
 
 GAPS = {
 }
@@ -378,6 +374,12 @@ SHARED = {
                           "works", "Phase 3 P1: bridge/tests/test_claude_peer.py, tests/board-peer.test.ts"),
     "claude_edits_respect_claims": ("Claude's own Edit/Write is stopped on a file an agent holds (fails open without a bridge)",
                                     "works", "Phase 3 P1: tests/board-peer.test.ts"),
+    "questions": ("Agents' questions (Codex, Muse, tool-server forms) reach the person; nothing answers for them", "works",
+                  "bridge/tests/test_questions_commands.py; Muse seen live 22 Dec 2026"),
+    "commands": ("Slash commands of the run's own CLI; the ones that switch approvals off are refused", "works",
+                 "bridge/tests/test_questions_commands.py; Codex /compact and Claude /context seen live 22 Dec 2026"),
+    "media_shown": ("Pictures, video and sound an agent makes are shown in the panel and listed for the host model", "works",
+                    "bridge/tests/test_media.py"),
     "grok_honest_label": ("Grok's auto-approve config is shown before Start", "works", ""),
 }
 

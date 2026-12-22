@@ -17,11 +17,12 @@ import secrets
 import signal
 import shutil
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, board_api, history, registry, telemetry_service
+from . import __version__, board_api, commands, history, media, registry, settings, telemetry_service, ui_host
 from .board import all_boards, board_for
 from .claims import BOARD
 from .run import RUNS, Run
@@ -42,6 +43,9 @@ def _adapter(run: Run):
     if protocol == "stream-json":
         from .stream_json import StreamJsonAdapter
         return StreamJsonAdapter(run)
+    if protocol == "muse-exec":
+        from .muse_exec import MuseExecAdapter
+        return MuseExecAdapter(run)
     if protocol == "cli-stream":
         from .cli_stream import CliStreamAdapter
         return CliStreamAdapter(run)
@@ -71,6 +75,8 @@ def start_run(body: dict, owner: str) -> Run:
     prompt = (body.get("prompt") or "").strip()
     if not prompt:
         raise ValueError("prompt is empty")
+    if (command := commands.parse(prompt)) and (no := commands.refusal(command[0])):
+        raise ValueError(no)
     cwd = os.path.realpath(os.path.expanduser(body.get("cwd") or os.getcwd()))  # one board per real folder
     if not os.path.isdir(cwd):
         raise ValueError(f"cwd {cwd} is not a folder")
@@ -83,15 +89,18 @@ def start_run(body: dict, owner: str) -> Run:
     surface = _owner_surface(owner)
     ohash = _owner_window_hash(owner)
     host_sid = str(body.get("host_session_id") or "") if surface == "antigravity" else ""
-    run = Run(spec, prompt, cwd, body.get("model"), body.get("label"), body.get("autonomy", "ask"), owns,
+    run = Run(spec, prompt, cwd, body.get("model"), body.get("label"), body.get("autonomy") or settings.load()["autonomy"], owns,
               owner=owner, effort=effort, host_session_id=host_sid,
               owner_surface=surface, owner_hash=ohash)
-    run.start_images = images_from(body)
+    run.start_images = files_from(body)
     RUNS[run.id] = run
     BOARD.register(run)
     run.add("you", prompt)
     if run.autonomy == "auto":
         run.add("status", "autonomous: approvals are answered automatically (claimed-file conflicts still ask you)")
+    from .coordination import dropped_keys
+    if gone := dropped_keys(run):
+        run.add("status", f"on your {run.spec.get('name', engine)} plan: {', '.join(gone)} was not passed on, so nothing is billed to that key")
     _boot(run)
     return run
 
@@ -136,7 +145,7 @@ def _ended(run: Run) -> bool:
     return proc is not None and proc.poll() is not None
 
 
-def revive(run: Run, text: str, echo: bool = True) -> str:
+def revive(run: Run, text: str, echo: bool = True, files: list[dict] | None = None) -> str:
     """A message to a run whose agent process has ended starts a fresh process in the same folder,
     handed a recap of the run so far, so the conversation carries on instead of failing."""
     old = run.adapter
@@ -148,6 +157,7 @@ def revive(run: Run, text: str, echo: bool = True) -> str:
             pass
     run.prompt = (f"You are picking up an earlier session in this folder that ended. What happened so far:\n"
                   f"{run.recap()}\n\nNew message from the user:\n{text}")
+    run.start_images = list(files or [])
     if echo:
         run.add("you", text)
     run.add("status", "the agent had stopped: started it again with a recap of this run")
@@ -158,7 +168,8 @@ def revive(run: Run, text: str, echo: bool = True) -> str:
 
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # the most a picture may weigh to travel inside a message
+MAX_FILES = 20
 
 
 def images_from(body: dict) -> list[dict]:
@@ -183,7 +194,29 @@ def images_from(body: dict) -> list[dict]:
         if not (head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8\xff") or head[:4] == b"GIF8"
                 or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")):
             raise ValueError(f"image {path} is not a png, jpg, gif or webp image")
-        out.append({"path": full, "media_type": kind})
+        out.append({"path": full, "media_type": kind, "inline": True})
+    return out
+
+
+def files_from(body: dict) -> list[dict]:
+    """Everything handed over with a turn: `images`, plus `files` of any kind (video, sound, PDF, big pictures).
+    An agent gets a picture inside the message when its CLI takes one, and any other file by its path."""
+    out = images_from(body)
+    raw = body.get("files") or []
+    if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
+        raise ValueError("files must be a list of absolute file paths")
+    if len(raw) + len(out) > MAX_FILES:
+        raise ValueError(f"at most {MAX_FILES} files per message")
+    for path in raw:
+        given = os.path.expanduser(path)
+        full = os.path.realpath(given)
+        if not os.path.isabs(given) or not os.path.isfile(full):
+            raise ValueError(f"file {path} is not an existing file (give an absolute path)")
+        try:
+            out += images_from({"images": [full]})
+        except ValueError:
+            known = media.TYPES.get(os.path.splitext(full)[1].lower())
+            out.append({"path": full, "media_type": known[1] if known else "file"})
     return out
 
 
@@ -270,10 +303,16 @@ def decide(run: Run, body: dict, owner: str | None = None) -> tuple[int, dict]:
     """Answer one pending approval. Only the session that owns the run may answer it."""
     if _not_yours(run, owner):
         return 403, {"error": "this run belongs to another Claude Code session; answer it there"}
+    aid = str(body.get("approval_id", ""))
+    if "answers" in body:
+        ok = run.answer_question(aid, body["answers"], by=str(body.get("by") or ""))
+        return (200, {"ok": ok}) if ok else (404, {"error": "no such pending question"})
     choice = str(body.get("choice", ""))
+    if choice != "deny" and (run.pending.get(aid) or {}).get("questions"):
+        return 400, {"error": "this is a question: send answers, or deny to skip it"}
     if choice not in ("allow", "allow_session", "deny"):
         return 400, {"error": "choice must be allow, allow_session or deny"}
-    ok = run.decide(str(body.get("approval_id", "")), choice, by=str(body.get("by") or ""))
+    ok = run.decide(aid, choice, by=str(body.get("by") or ""))
     return (200, {"ok": ok}) if ok else (404, {"error": "no such pending approval"})
 
 
@@ -392,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         parts = [p for p in url.path.split("/") if p]
         if parts == ["agents"]:
-            return self._reply(200, registry.doctor())
+            return self._reply(200, {**registry.doctor(), "default_autonomy": settings.load()["autonomy"]})
         if parts == ["coordination"]:
             return self._reply(200, {
                 "board": "on",
@@ -459,6 +498,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) >= 2 and parts[0] == "runs" and (run := self._own_run(parts[1], owner)):
             if len(parts) == 2:
                 return self._reply(200, run.detail(int(query.get("after", ["0"])[0])))
+            if parts[2] == "media" and len(parts) == 4:
+                return self._media(run, parts[3])
+            if parts[2] == "commands":
+                return self._reply(200, {"commands": commands.listing(run, query.get("search", [""])[0])})
             if parts[2] == "wait":
                 finished = run.wait(min(float(query.get("timeout", ["600"])[0]), 3600),
                                     through_approvals=query.get("until", [""])[0] == "turn_end")
@@ -467,6 +510,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply(200, data)
         if not (len(parts) >= 2 and parts[0] == "runs"):
             self._reply(404, {"error": "not found"})
+
+    def _media(self, run: Run, mid: str) -> None:
+        """One media file of the caller's own run. Only files the run recorded: a path is never taken from the request."""
+        item = run.media_item(mid)
+        if not item or not os.path.isfile(item["path"]):
+            return self._reply(404, {"error": "that file is gone"})
+        media.serve(self, item)
 
     def _post(self):
         parts = [p for p in urlparse(self.path).path.split("/") if p]
@@ -544,13 +594,24 @@ class Handler(BaseHTTPRequestHandler):
                         return self._reply(403, {"error": "cannot dismiss an active run owned by another session"})
                 history.dismiss_run(HOME, rid)
                 return self._reply(200, {"ok": "dismissed archived run"})
+            if parts == ["settings"]:
+                return self._reply(200, settings.save(body))
+            if parts == ["ui"]:
+                url = ui_host.open_for(self.headers.get("X-ModStage-Session", ""), str(body.get("cwd") or ""),
+                                       f"http://127.0.0.1:{PORT}")
+                return self._reply(200, {"url": url})
             if parts == ["runs"]:
-                images_from(body)  # refuse a bad path before starting anything
+                files_from(body)  # refuse a bad path before starting anything
                 return self._reply(200, start_run(body, owner).summary())
             if len(parts) == 3 and parts[0] == "runs" and (run := self._own_run(parts[1], owner)):
                 if parts[2] == "close":
                     close_run(run)
                     return self._reply(200, {"ok": "closed"})
+                if parts[2] == "autonomy":
+                    if body.get("autonomy") not in ("ask", "auto"):
+                        return self._reply(400, {"error": "autonomy must be ask or auto"})
+                    run.go_auto(body["autonomy"] == "auto", by=str(body.get("by") or ""))
+                    return self._reply(200, {"ok": f"this run is on {run.autonomy}"})
                 if parts[2] == "decide":
                     return self._reply(*decide(run, body, owner))
                 text = str(body.get("text", "")).strip()
@@ -558,13 +619,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self._reply(400, {"error": "message is empty"})
                 if parts[2] == "send" and (refusal := send_refusal(run)):
                     return self._reply(409, {"error": refusal})
+                command = commands.parse(text) if parts[2] == "send" else None
+                if command and (no := commands.refusal(command[0])):
+                    return self._reply(400, {"error": no})
                 if parts[2] == "send" and _ended(run):
-                    return self._reply(200, {"ok": revive(run, text)})
+                    return self._reply(200, {"ok": revive(run, text, files=files_from(body))})
                 if run.adapter is None:
                     return self._reply(409, {"error": "the agent is still starting; try again in a moment"})
                 if parts[2] == "send":
-                    pics = images_from(body)
-                    ok = run.adapter.send(with_digest(run, text), images=pics) if pics else run.adapter.send(with_digest(run, text))
+                    pics = files_from(body)
+                    ok = run_command(run, command, text, pics) if command else (
+                        run.adapter.send(with_digest(run, text), images=pics) if pics else run.adapter.send(with_digest(run, text)))
                     if body.get("now") and run.queued:
                         ok += "; " + send_now(run)
                     return self._reply(200, {"ok": ok})
@@ -581,6 +646,14 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(400, {"error": str(exc)})
         except Exception as exc:
             self._reply(500, {"error": str(exc)})
+
+
+def run_command(run: Run, command: tuple[str, str], text: str, files: list[dict]) -> str:
+    """A slash command: through the adapter's own call for it, else as typed (nothing may stand before the slash)."""
+    native = getattr(run.adapter, "command", None)
+    if native is None:
+        return run.adapter.send(text, images=files) if files else run.adapter.send(text)
+    return native(*command, files)
 
 
 def with_digest(run: Run, text: str) -> str:
@@ -630,18 +703,24 @@ def _keeper() -> None:
 
 def stop_all_runs() -> int:
     """End every run's agent process (a restart or a plain kill must not leave agent CLIs running with no bridge)."""
-    stopped = 0
-    for run in list(RUNS.values()):
+    def close(run: Run) -> int:
         try:
             close_run(run)
-            stopped += 1
+            return 1
         except Exception:
-            pass
-    return stopped
+            return 0
+
+    runs = list(RUNS.values())
+    if not runs:
+        return 0
+    # all at once: one after another, a few slow CLIs kept the port taken and the next bridge could not start
+    with ThreadPoolExecutor(max_workers=len(runs)) as pool:
+        return sum(pool.map(close, runs))
 
 
 def _on_term(_signum, _frame) -> None:
     stop_all_runs()
+    ui_host.stop_all()
     os._exit(0)
 
 
