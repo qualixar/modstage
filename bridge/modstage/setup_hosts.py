@@ -88,6 +88,9 @@ def add_to(host: str, app: Path) -> str:
     if host == "antigravity":
         if not (Path.home() / ".gemini").is_dir():
             return "Antigravity: not installed, skipped"
+        plugin = Path.home() / ".gemini" / "config" / "plugins" / "modstage"
+        if linked := next((p for p in (plugin, plugin / "bridge") if p.is_symlink()), None):
+            return f"Antigravity: linked to {linked.resolve()}, left as it is"
         code, said = _run(["bash", str(HERE / "antigravity" / "bin" / "install-antigravity-plugin")])
         return "Antigravity: plugin installed; restart Antigravity" if code == 0 else f"Antigravity: failed: {said[-300:]}"
     if not exe:

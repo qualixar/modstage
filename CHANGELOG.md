@@ -2,6 +2,16 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.2.1 - 2026-12-22
+
+### Security
+
+- **Codex, Hermes, Qoder and OpenCode no longer see the panel's own tools.** 0.2.0 listed them there, and served the panel page with its key as a resource, so an app that shows resources to its model could have let the model answer an approval or switch Auto on. Those apps now get only the tools meant for a model, and open the panel from its link. Claude Code and Antigravity are unchanged. If you ran `modstage-cli setup` from 0.2.0, update and run it again.
+
+### Fixed
+
+- `modstage-cli setup` leaves an Antigravity plugin that is linked to a checkout as it is, instead of reporting a failure.
+
 ## 0.2.0 - 2026-12-22
 
 ### Added

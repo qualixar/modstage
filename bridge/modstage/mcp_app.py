@@ -811,6 +811,14 @@ def _panel_link(cwd: str | None) -> str:
     return str(POOL.for_cwd(work).call("POST", "/ui", {"cwd": work}).get("url") or "")
 
 
+def offered_tools(host: str) -> list[dict]:
+    """What a host is shown. Only Antigravity draws the panel itself and keeps the panel's own tools from its model;
+    any other host would offer them to the model, so it gets neither those tools nor the page that holds the panel's key."""
+    if host == "antigravity":
+        return _tools()
+    return [{k: v for k, v in t.items() if k != "_meta"} for t in _tools() if not t["name"].startswith("app_")]
+
+
 def _tools() -> list[dict]:
     return [
         {
@@ -1311,6 +1319,9 @@ def _send(msg: dict) -> None:
 
 
 def _dispatch_tool(mid, params: dict) -> None:
+    if HOST != "antigravity" and str(params.get("name", "")).startswith("app_"):
+        _send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool"}})
+        return
     try:
         res = handle_tool(
             str(params.get("name", "")),
@@ -1340,19 +1351,21 @@ def main() -> None:
                 continue
             if not isinstance(msg, dict):
                 continue
-            method, mid = msg.get("method"), msg.get("id")
+            method, mid = str(msg.get("method") or ""), msg.get("id")
             if method == "notifications/cancelled":
                 continue
             if method == "initialize":
                 version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
                 _send({"jsonrpc": "2.0", "id": mid, "result": {
                     "protocolVersion": version,
-                    "capabilities": {"tools": {}, "resources": {}},
+                    "capabilities": {"tools": {}, "resources": {}} if HOST == "antigravity" else {"tools": {}},
                     "serverInfo": {"name": "modstage", "version": __version__},
                     "instructions": "ModStage multi-agent mission control. Call open_modstage to show the live UI panel, or stage_start/stage_send/stage_status to coordinate Claude, Codex, Grok, Muse, Qoder, Hermes, OpenCode, and Antigravity.",
                 }})
             elif method == "tools/list":
-                _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": _tools()}})
+                _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": offered_tools(HOST)}})
+            elif method.startswith("resources/") and HOST != "antigravity" and mid is not None:
+                _send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method {method} not found"}})
             elif method == "resources/list":
                 _send({"jsonrpc": "2.0", "id": mid, "result": {"resources": [{
                     "uri": APP_URI,
