@@ -13,6 +13,7 @@ from . import __version__
 import json
 import os
 import threading
+import time
 
 from . import commands, hermes_commands, questions
 from .board_api import OPS
@@ -22,6 +23,7 @@ from .registry import argv
 from .run import Run
 from .stdio_rpc import StdioRpc
 
+CANCEL_WAIT_S = 2.0  # how long a close waits for the agent to say its turn stopped
 TICKS_PER_USD = 1e10  # Grok reports cost in ticks
 EDIT_KINDS = {"edit", "delete", "move"}
 # ModStage's own board tools only touch the board, so agy need not ask for them (Codex is told the same at its start)
@@ -197,6 +199,16 @@ class AcpAdapter:
         return "cancel sent"
 
     def close(self) -> None:
+        """Cancel the turn, then end the process: Hermes works in a gateway that outlives the one ModStage started."""
+        self.held.clear()  # a waiting message must not start a new turn once this one is cancelled
+        if self.in_flight:
+            try:
+                self.interrupt()
+                until = time.monotonic() + CANCEL_WAIT_S
+                while self.in_flight and time.monotonic() < until:
+                    time.sleep(0.05)
+            except Exception:  # the process is already gone: nothing left to cancel
+                pass
         self.rpc.close()
 
     def _prompt(self, text: str, images: list[dict] | None = None) -> None:

@@ -2,6 +2,12 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.2.2 - 2026-12-22
+
+### Fixed
+
+- **Closing a run stops its work.** For Hermes, Grok, Kimi, Qwen Code, OpenCode and Antigravity, Close ended only the process ModStage had started. Hermes works in a gateway of its own, so its turn went on after the run was gone. Close now cancels the turn first, and drops messages still waiting to be sent.
+
 ## 0.2.1 - 2026-12-22
 
 ### Security
