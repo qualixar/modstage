@@ -74,4 +74,4 @@ export function endPadRows(open: { sections: number; launcher: boolean; stream: 
 }
 
 /** Which build of the pane this is, shown in the footer and in Debug so a screen recording says what was running. Change it with the pane. */
-export const BUILD = 'v0.1.3'
+export const BUILD = 'v0.1.4'

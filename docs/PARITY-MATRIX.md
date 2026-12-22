@@ -1,6 +1,6 @@
 # ModStage parity matrix
 
-Generated 2026-10-20 by `python3 bridge/tests/parity_matrix.py` from the conformance harness (`bridge/tests/conformance.py`, protocol fakes, zero tokens). Every bridge cell was produced by running its check; a gap is an expected failure, so fixing one fails the suite until the table is updated. The Claude row is read from `hooks/register.tsx`, not run through the fakes.
+Generated 2026-12-22 by `python3 bridge/tests/parity_matrix.py` from the conformance harness (`bridge/tests/conformance.py`, protocol fakes, zero tokens). Every bridge cell was produced by running its check; a gap is an expected failure, so fixing one fails the suite until the table is updated. The Claude row is read from `hooks/register.tsx`, not run through the fakes.
 
 What the fakes prove: ModStage sends and reads each CLI's protocol messages correctly, as we understand the protocol. What they do not prove: that the real CLI still speaks that protocol. That is the job of `scripts/smoke-real-cli.sh` (manual, one agent at a time, tiny prompts).
 

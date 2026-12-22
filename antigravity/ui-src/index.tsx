@@ -159,7 +159,7 @@ function ModStageApp() {
     let alive = true;
     const init = async () => {
       if (!webMode) {
-        const app = new App({ name: 'ModStage', version: '0.1.3' }, {});
+        const app = new App({ name: 'ModStage', version: '0.1.4' }, {});
         setMcpApp(app);
         app.ontoolresult = (result: any) => {
           if (!alive) return;
