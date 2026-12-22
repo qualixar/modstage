@@ -90,6 +90,20 @@ class HermesCommands(unittest.TestCase):
         h.end_turn()
         self.assertEqual([p for m, p in h.rpc.calls if m == "session/prompt"][-1]["prompt"][0]["text"], "/plan")
 
+    def test_closing_a_working_agent_cancels_its_turn_before_ending_the_process(self):
+        h = Harness("hermes")
+        self.addCleanup(h.stop)
+        h.started()
+        self.assertTrue(h.adapter.in_flight)
+        h.adapter.send("and then this")
+        order = []
+        with mock.patch("modstage.acp.CANCEL_WAIT_S", 0.1), \
+                mock.patch.object(h.rpc, "notify", side_effect=lambda m, p=None: order.append(m), create=True), \
+                mock.patch.object(h.rpc, "close", side_effect=lambda: order.append("process ended"), create=True):
+            h.adapter.close()
+        self.assertEqual(order, ["session/cancel", "process ended"])
+        self.assertFalse(h.adapter.held)
+
     def test_no_hermes_install_means_no_extra_commands(self):
         with mock.patch.object(hermes_commands, "_hermes_home", return_value=Path(tempfile.mkdtemp())), \
                 mock.patch.dict(hermes_commands._cache, {"rows": [], "at": 0}):
