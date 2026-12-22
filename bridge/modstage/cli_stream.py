@@ -137,7 +137,9 @@ class CliStreamAdapter:
             if self._asks_through_modstage():
                 cmd += [a.replace("{tool}", PERMISSION_TOOL) for a in run.spec["prompt_tool_args"]]
         cfg_path = self._ensure_mcp_cfg_file()
-        cmd += ["--strict-mcp-config", "--mcp-config", cfg_path]
+        if not run.spec.get("keep_user_mcp"):
+            cmd.append("--strict-mcp-config")
+        cmd += ["--mcp-config", cfg_path]
         if self.session_id:
             cmd += ["--resume", self.session_id]
         cmd += ["-p", "--", prompt]

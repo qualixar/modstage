@@ -2,6 +2,12 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## Unreleased
+
+### Fixed
+
+- **Qoder keeps your own MCP servers.** ModStage started `qodercli` with `--strict-mcp-config`, so a Qoder run saw only ModStage's tools and lost the servers set up in `~/.qoder/settings.json`. ModStage's server is now added to them. In Ask mode Qoder still refuses any tool its own settings do not allow.
+
 ## 0.1.3 - 2026-12-17
 
 ### Fixed

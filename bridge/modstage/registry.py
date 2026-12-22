@@ -59,6 +59,7 @@ BUILTIN: list[dict] = [
     {"id": "qoder", "name": "Qoder", "protocol": "cli-stream",
      "command": ["qodercli", "--output-format", "stream-json"],
      "auto_args": ["--permission-mode", "bypass_permissions"], "ask_args": ["--permission-mode", "dont_ask"],
+     "keep_user_mcp": True,  # add ModStage's server to the user's own (memory, decision tools), do not replace them
      "approvals": "cli", "color": "#D4E157", "steer": "queue",
      "model_args": ["-m", "{model}"], "effort_args": ["--reasoning-effort", "{effort}"],
      "efforts": ["low", "medium", "high", "xhigh", "max"]},
