@@ -138,6 +138,22 @@ class Ep4ExtensionTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in models], ["Efficient", "Flagship"])
         self.assertEqual(default, "")
 
+    def test_qoder_keeps_the_users_own_mcp_servers(self):
+        old_dir = run.RUNS_DIR
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                run.RUNS_DIR = Path(tmp)
+                for autonomy in ("ask", "auto"):
+                    r = run.Run(registry.load()["qoder"], "say hi", tmp, None, None, autonomy=autonomy)
+                    ad = cli_stream.CliStreamAdapter(r)
+                    cmd = ad._build_cmd("hi")
+                    self.assertNotIn("--strict-mcp-config", cmd)
+                    cfg = json.loads(Path(cmd[cmd.index("--mcp-config") + 1]).read_text())
+                    self.assertEqual(list(cfg["mcpServers"]), ["modstage"])
+                    ad.close()
+        finally:
+            run.RUNS_DIR = old_dir
+
     def test_cli_stream_events_accounting_security_and_lifecycle(self):
         old_dir = run.RUNS_DIR
         try:
