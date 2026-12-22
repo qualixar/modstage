@@ -152,6 +152,36 @@ class Setup(Home):
         self.assertTrue((app / "antigravity/panel.html").is_file())
         self.assertEqual(next(Path(self.home, "backups").iterdir()).read_text().splitlines()[0], "model = 1")
 
+    def test_an_app_that_does_not_draw_the_panel_gets_neither_its_tools_nor_its_key(self):
+        asks = [("tools/list", {}), ("resources/list", {}), ("resources/read", {"uri": mcp_app.APP_URI}),
+                ("tools/call", {"name": "app_settings", "arguments": {"autonomy": "auto"}}),
+                ("tools/call", {"name": "app_state", "arguments": {}}), ("initialize", {})]
+        lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}) + "\n" for i, (m, p) in enumerate(asks))
+        root = Path(__file__).resolve().parents[1]
+        for host in ("hermes", "codex", "opencode", "qoder"):
+            env = {**os.environ, "PYTHONPATH": str(root), "MODSTAGE_HOST": host}
+            env.pop("MODSTAGE_RUN_TOKEN", None)
+            out = subprocess.run(["python3", "-m", "modstage.mcp_app"], input=lines, capture_output=True, text=True, env=env).stdout
+            got = {r["id"]: r for r in map(json.loads, out.splitlines())}
+            names = [t["name"] for t in got[0]["result"]["tools"]]
+            self.assertIn("open_modstage", names)
+            self.assertFalse([n for n in names if n.startswith("app_")], host)
+            for refused in (1, 2, 3, 4):
+                self.assertIn("error", got[refused], f"{host}: {asks[refused]}")
+            self.assertNotIn("resources", got[5]["result"]["capabilities"])
+            self.assertNotIn("ms-nonce", out)
+        self.assertFalse(Path(self.home, "settings.json").exists())
+        self.assertTrue([t for t in mcp_app.offered_tools("antigravity") if t["name"] == "app_settings"])
+
+    def test_a_linked_antigravity_plugin_is_left_alone(self):
+        home = Path(tempfile.mkdtemp())
+        plugin = home / ".gemini/config/plugins/modstage"
+        plugin.mkdir(parents=True)
+        (plugin / "bridge").symlink_to(self.home)
+        with mock.patch.object(setup_hosts.Path, "home", return_value=home), mock.patch.object(setup_hosts, "_run") as ran:
+            self.assertIn("left as it is", setup_hosts.add_to("antigravity", Path(self.home)))
+        ran.assert_not_called()
+
     def test_inside_an_agent_modstage_started_it_serves_only_the_board(self):
         ask = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
         root = Path(__file__).resolve().parents[1]
