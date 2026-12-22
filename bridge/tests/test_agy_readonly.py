@@ -35,7 +35,7 @@ def project_files() -> list[Path]:
 
 class AskRunProjectTest(unittest.TestCase):
     def setUp(self):
-        self.h = Harness("antigravity")
+        self.h = Harness("antigravity-print")
 
     def tearDown(self):
         self.h.adapter.close()
@@ -52,7 +52,9 @@ class AskRunProjectTest(unittest.TestCase):
         self.assertEqual(data["id"], pid)
         self.assertEqual(data["projectResources"]["resources"], [{"folderUri": Path(folder).as_uri()}])
         rules = data["permissionGrants"]["permissionGrants"]
-        self.assertEqual(rules["allow"], ["read_url(*)", f"read_file({folder})"])
+        self.assertEqual(rules["allow"][:2], ["read_url(*)", f"read_file({folder})"])
+        self.assertEqual(len(rules["allow"]), 3)  # and the run's own inbox of attached files
+        self.assertIn("/attachments/", rules["allow"][2])
         self.assertEqual(rules["ask"], [f"write_file({folder})", "command(*)"])
 
     def test_project_file_is_removed_when_the_run_closes(self):
@@ -105,7 +107,7 @@ class AskRunProjectTest(unittest.TestCase):
         self.assertIn("Shell commands, file writes and files outside this folder will be refused", first)
 
     def test_auto_run_gets_no_read_only_notice(self):
-        h = Harness("antigravity", autonomy="auto")
+        h = Harness("antigravity-print", autonomy="auto")
         try:
             h.started()
             self.assertNotIn("read-only", h.proc.lines()[0]["message"]["content"])
@@ -141,7 +143,7 @@ class AskRunProjectTest(unittest.TestCase):
 class AutoRunTest(unittest.TestCase):
     def test_auto_run_skips_permissions_and_writes_no_project(self):
         before = project_files()
-        h = Harness("antigravity", autonomy="auto")
+        h = Harness("antigravity-print", autonomy="auto")
         try:
             self.assertIn("--dangerously-skip-permissions", h.argv_used())
             self.assertNotIn("--project", h.argv_used())
@@ -185,7 +187,7 @@ class ProjectModuleTest(unittest.TestCase):
         old = os.environ["MODSTAGE_AGY_PROJECTS"]
         os.environ["MODSTAGE_AGY_PROJECTS"] = str(blocker / "projects")
         try:
-            h = Harness("antigravity")
+            h = Harness("antigravity-print")
             self.assertNotIn("--project", h.argv_used())
             self.assertIn("warning", h.kinds())
             h.adapter.close()
@@ -196,7 +198,7 @@ class ProjectModuleTest(unittest.TestCase):
 
 class NoteTest(unittest.TestCase):
     def test_note_explains_readonly_ask_and_the_auto_restart(self):
-        note = registry._approval_note(registry.load()["antigravity"])
+        note = registry._approval_note({**registry.load()["antigravity"], **registry.AGY_PRINT})
         for words in ("cannot ask", "read-only", "read web pages", "refused", 'autonomy "auto"', "isolated folder"):
             self.assertIn(words, note)
 

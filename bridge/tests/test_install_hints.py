@@ -17,7 +17,8 @@ class InstallHintTest(unittest.TestCase):
 
     def test_setup_check_carries_the_line_for_a_missing_cli(self):
         with mock.patch.object(registry.shutil, "which", return_value=None), mock.patch.object(registry, "refresh_models"):
-            agents = {a["id"]: a for a in registry.doctor()["agents"]}
+            agents = {a["id"]: a for a in registry.doctor(force=True)["agents"]}
+        registry.invalidate_doctor_cache()
         self.assertFalse(agents["grok"]["installed"])
         self.assertIn("https://x.ai/cli/install.sh", agents["grok"]["install"])
         self.assertEqual(agents["qwen"]["install"], "npm install -g @qwen-code/qwen-code")

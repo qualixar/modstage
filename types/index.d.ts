@@ -18,6 +18,21 @@ export type Pending = {
   detail: string
   warning: string
   asked_at: number
+  /** set when the agent asks something instead of asking for permission */
+  questions?: Question[]
+}
+
+export type Question = {
+  id: string
+  header: string
+  text: string
+  options: Array<{ label: string; value: string; description?: string }>
+  /** more than one option may be picked */
+  multi: boolean
+  /** an answer may be typed */
+  free: boolean
+  type: string
+  required: boolean
 }
 
 export type RunSummary = {
@@ -40,6 +55,14 @@ export type RunSummary = {
   events: number
   error: string | null
   pending?: Pending[]
+  /** pictures, video, sound and 3D files the run made */
+  /** false: its CLI cannot ask before a risky step, so refuses it */
+  asks?: boolean
+  /** how many slash commands its CLI has */
+  commands?: number
+  media?: Array<{ id: string; kind: string; mime: string; name: string; path: string; bytes: number }>
+  /** percent of the plan used, when the CLI says (Muse Studio) */
+  allowance?: { window: number | null; weekly: number | null } | null
   touched?: string[]
   owns?: string[]
   approval_note?: string
@@ -68,6 +91,7 @@ export type StageAgent = {
   /** how to install the CLI when it is missing */
   install?: string
   note: string
+  asks?: boolean
   /** models the CLI listed (capped); empty when it has no list command */
   models?: Array<{ id: string; label: string; provider?: string; variant?: string; efforts?: string[]; default_effort?: string }>
   /** thinking-effort levels that apply to every model of this agent (Grok), when its models list none */
@@ -106,6 +130,8 @@ declare module 'claude-code' {
       launchEffort: string
       /** Ask or Auto picked in the launcher; back to ask after every start */
       launchAutonomy: 'ask' | 'auto'
+      /** the person's standing choice for every new run, kept by the bridge */
+      defaultAutonomy: 'ask' | 'auto'
       /** what the panel shows: blocks hidden or opened, the stream filter and search, the restart question, the board's addressee */
       view: {
         hide: Array<'launcher' | 'tiles' | 'telemetry' | 'board'>
@@ -120,6 +146,8 @@ declare module 'claude-code' {
       /** the run whose Close asks to be confirmed ('' for none) */
       closing: string
       pressed: Record<string, 'busy' | 'done'>
+      /** what the person has picked so far for an agent's question, by the question's inbox id */
+      picks: Record<string, Record<string, string[]>>
       answered: Record<string, { engine: string; title: string; choice: 'allow' | 'allow_session' | 'deny' }>
       /** transcript rows the person expanded, as `runId:seq` */
       openRows: string[]

@@ -11,6 +11,8 @@ import type { SectionIcon } from './vector.ts'
 
 export type NativeAction =
   | { type: 'decide'; runId: string; approvalId: string; choice: 'allow' | 'allow_session' | 'deny' }
+  | { type: 'pick'; runId: string; approvalId: string; question: string; value: string; multi: boolean }
+  | { type: 'answer'; runId: string; approvalId: string; answers: Record<string, string[]> }
   | { type: 'send'; id: string; text: string; via?: string }
   | { type: 'interrupt'; id: string }
   | { type: 'jump'; id: string }
@@ -18,6 +20,7 @@ export type NativeAction =
   | { type: 'launch'; engine: string; prompt: string; autonomy: 'ask' | 'auto'; model: string; effort?: string; cwd?: string }
   | { type: 'pickAgent'; engine: string; pane?: boolean }
   | { type: 'pickAutonomy'; autonomy: 'ask' | 'auto' }
+  | { type: 'autoFromHere'; runId: string; approvalId: string }
   | { type: 'confirmClose'; id: string }
   | { type: 'pickModel'; model: string }
   | { type: 'pickEffort'; effort: string }
@@ -39,6 +42,8 @@ export type Answered = Record<string, { engine: string; title: string; choice: '
 export function pressKey(a: { type: string } & Record<string, any>): string {
   switch (a.type) {
     case 'decide': return `${a.choice === 'allow' ? 'allow' : a.choice === 'allow_session' ? 'session' : 'deny'}:${a.approvalId}`
+    case 'autoFromHere': return `auto:${a.approvalId}`
+    case 'answer': return `answer:${a.approvalId}`
     case 'launch': return `launch-start|${a.engine}`
     case 'send': return `${a.via ? `q:${a.via}` : 'send-btn'}|${a.id}`
     case 'interrupt': case 'close': case 'jump': return `${a.type}|${a.id}`
@@ -85,7 +90,7 @@ const LABEL_W = 9 // the shared label column of every labelled row
 const MAX_CHIPS = 10
 // agents whose CLI runs headless and cannot ask before a risky step (ModStage refuses those steps in Ask mode instead).
 // Headless claude asks through ModStage (--permission-prompt-tool), so it is not one of them.
-const HEADLESS = new Set(['antigravity', 'qoder'])
+const HEADLESS = new Set(['antigravity', 'qoder'])  // when the bridge does not say (`asks`)
 const TASK_ROWS = 4
 const MESSAGE_ROWS = 3
 
@@ -123,9 +128,55 @@ function row(el: any, key: string, label: string, children: any) {
   )
 }
 
+export type Picks = Record<string, Record<string, string[]>>
+
+/** The answers when every needed question has one, else undefined. */
+export const complete = (p: Pending, picks: Record<string, string[]>): Record<string, string[]> | undefined =>
+  (p.questions ?? []).every(q => !q.required || picks[q.id]?.length) ? picks : undefined
+
+/** An agent's question: its choices as buttons, a box when an answer may be typed. */
+function drawQuestion(el: any, p: Pending, colours: Record<string, string>, act: (a: NativeAction) => void, pressed: Pressed, picks: Record<string, string[]>) {
+  const { Box, Text, Button, Input } = el
+  const ready = complete(p, picks)
+  return (
+    <Box key={`ask:${p.id}`} flexDirection="column" rowGap={1}>
+      <Text wrap="wrap">
+        <Text color={colours[p.engine] ?? ENGINE[p.engine] ?? '#CDD6F4'} bold>{p.engine}</Text>
+        <Text dimColor> asks  {ago(p.asked_at)}</Text>
+      </Text>
+      {p.questions!.map(q => (
+        <Box key={`q:${p.id}:${q.id}`} flexDirection="column">
+          <Text wrap="wrap" bold>{q.text}{q.required ? '' : ' (optional)'}{q.multi ? ' (pick any)' : ''}</Text>
+          {q.options.length ? (
+            <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+              {q.options.map(o => {
+                const on = picks[q.id]?.includes(o.value)
+                return <Button key={`pick:${p.id}:${q.id}:${o.value}`} label={`${on ? '● ' : ''}${o.label}`} variant={on ? 'primary' : undefined}
+                  onPress={() => act({ type: 'pick', runId: p.run_id, approvalId: p.id, question: q.id, value: o.value, multi: q.multi })} />
+              })}
+            </Box>
+          ) : null}
+          {q.free && Input ? (
+            <Input key={`type:${p.id}:${q.id}`} rows={1} submitLabel="Use" placeholder={q.options.length ? 'or type your own answer, then Enter' : 'type your answer, then Enter'}
+              onSubmit={(v: string) => { if (v.trim()) act({ type: 'pick', runId: p.run_id, approvalId: p.id, question: q.id, value: v.trim(), multi: q.multi }) }} />
+          ) : null}
+          {picks[q.id]?.some(v => !q.options.some(o => o.value === v))
+            ? <Text dimColor wrap="truncate-end">your answer: {picks[q.id]!.join(', ')}</Text> : null}
+        </Box>
+      ))}
+      <Box flexDirection="row" columnGap={1}>
+        {ready ? press(el, { key: `answer:${p.id}`, slot: `answer:${p.id}`, label: 'Send answer', busy: 'Sending…', done: '✓ Answered', pressed, variant: 'primary',
+          onPress: () => act({ type: 'answer', runId: p.run_id, approvalId: p.id, answers: ready }) }) : null}
+        {press(el, { key: `skip:${p.id}`, slot: `deny:${p.id}`, label: 'Skip', busy: 'Skipping…', done: '✓ Skipped', pressed,
+          onPress: () => act({ type: 'decide', runId: p.run_id, approvalId: p.id, choice: 'deny' }) })}
+      </Box>
+    </Box>
+  )
+}
+
 /** Needs-you inbox: every approval any agent is waiting on, oldest first. */
 export function drawInbox(el: any, items: Pending[], colours: Record<string, string>, act: (a: NativeAction) => void,
-                          pressed: Pressed = {}, answered: Answered = {}, look: Look = TERMINAL) {
+                          pressed: Pressed = {}, answered: Answered = {}, look: Look = TERMINAL, picks: Picks = {}) {
   const { Box, Text } = el
   const done = Object.entries(answered)
   if (!items.length && !done.length) return null
@@ -149,7 +200,7 @@ export function drawInbox(el: any, items: Pending[], colours: Record<string, str
           <Text dimColor> {a.title}</Text>
         </Text>
       ))}
-      {items.slice(0, 4).map(p => (
+      {items.slice(0, 4).map(p => p.questions?.length ? drawQuestion(el, p, colours, act, pressed, picks[p.id] ?? {}) : (
         <Box key={`ask:${p.id}`} flexDirection="column">
           <Text wrap="truncate-end">
             <Text color={colours[p.engine] ?? ENGINE[p.engine] ?? '#CDD6F4'} bold>{p.engine}</Text>
@@ -164,6 +215,8 @@ export function drawInbox(el: any, items: Pending[], colours: Record<string, str
               onPress: () => act({ type: 'decide', runId: p.run_id, approvalId: p.id, choice: 'allow' }) })}
             {press(el, { key: `session:${p.id}`, slot: `session:${p.id}`, label: 'Allow for this run', busy: 'Allowing…', done: '✓ Allowed for this run', pressed,
               onPress: () => act({ type: 'decide', runId: p.run_id, approvalId: p.id, choice: 'allow_session' }) })}
+            {press(el, { key: `auto:${p.id}`, slot: `auto:${p.id}`, label: 'Auto from here', busy: 'Switching…', done: '✓ Auto', pressed,
+              onPress: () => act({ type: 'autoFromHere', runId: p.run_id, approvalId: p.id }) })}
             {press(el, { key: `deny:${p.id}`, slot: `deny:${p.id}`, label: 'Deny', busy: 'Denying…', done: '✓ Denied', pressed,
               onPress: () => act({ type: 'decide', runId: p.run_id, approvalId: p.id, choice: 'deny' }) })}
           </Box>
@@ -305,7 +358,7 @@ export function signIn(el: any, a: StageAgent) {
  *  another agent holds), so it says so in the warning colour. */
 function drawAutonomy(el: any, agent: StageAgent, autonomy: 'ask' | 'auto', act: (a: NativeAction) => void) {
   const { Box, Text, Button } = el
-  const headless = HEADLESS.has(agent.id)
+  const headless = agent.asks === undefined ? HEADLESS.has(agent.id) : !agent.asks
   const askText = headless ? 'cannot ask you: refuses what needs permission' : 'its risky steps wait for you in Needs you'
   return (
     <Box key={`autonomy:${agent.id}`} flexDirection="column">

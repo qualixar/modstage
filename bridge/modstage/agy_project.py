@@ -37,20 +37,20 @@ def projects_dir() -> Path:
     return Path(os.environ.get("MODSTAGE_AGY_PROJECTS") or Path.home() / ".gemini" / "config" / "projects")
 
 
-def grants(cwd: str) -> dict:
+def grants(cwd: str, extra: list[str] | None = None) -> dict:
     folder = os.path.realpath(cwd)
-    return {"allow": ["read_url(*)", f"read_file({folder})"],
+    return {"allow": ["read_url(*)", f"read_file({folder})"] + [f"read_file({os.path.realpath(p)})" for p in extra or []],
             "ask": [f"write_file({folder})", "command(*)"]}
 
 
-def create(run_id: str, cwd: str) -> str:
+def create(run_id: str, cwd: str, extra: list[str] | None = None) -> str:
     """Write a project file for one agy process and return its id (for `agy --project`). Raises OSError.
     Unique per process: a restarted run must not share a file the old process's exit removes."""
     folder = os.path.realpath(cwd)
     pid = f"{PREFIX}{run_id}-{uuid.uuid4().hex[:6]}"
     data = {"id": pid, "name": f"ModStage run {run_id} (read-only, removed when the run ends)",
             "projectResources": {"resources": [{"folderUri": Path(folder).as_uri()}]},
-            "permissionGrants": {"permissionGrants": grants(folder), "v2Migrated": True},
+            "permissionGrants": {"permissionGrants": grants(folder, extra), "v2Migrated": True},
             "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     base = projects_dir()
     base.mkdir(parents=True, exist_ok=True)

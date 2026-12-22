@@ -1,8 +1,10 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { AgentInfo, EventRow, PendingApproval, RunSummary, StatePayload } from '../types';
+import type { AgentInfo, Autonomy, Command, EventRow, PendingApproval, RunSummary, StatePayload } from '../types';
 import { classifyRun, kNum, RobotAvatar, safeHex, usageMetrics } from '../utils';
+import { QuestionCard } from './Ask';
 import { LiveStream } from './LiveStream';
+import { AttachRow, useAttachments } from './Media';
 
 interface StageTabProps {
   state: StatePayload;
@@ -26,11 +28,16 @@ interface StageTabProps {
     model?: string;
     effort?: string;
     autonomy: 'ask' | 'auto';
+    files?: string[];
   }) => Promise<void>;
-  onSend: (runId: string, text: string, now?: boolean) => Promise<void>;
+  onSend: (runId: string, text: string, now?: boolean, files?: string[]) => Promise<void>;
   onInterrupt: (runId: string) => Promise<void>;
   onCloseRun: (runId: string) => Promise<void>;
   onDecide: (runId: string, approvalId: string, choice: 'allow' | 'allow_session' | 'deny') => Promise<void>;
+  onAnswer: (runId: string, approvalId: string, answers: Record<string, string[]>) => Promise<void>;
+  onCommands: (runId: string, search: string) => Promise<Command[]>;
+  onDefaultAutonomy: (autonomy: Autonomy) => Promise<void>;
+  onAutonomy: (runId: string, autonomy: Autonomy) => Promise<void>;
   onRefreshModels: () => Promise<void>;
   streamExpanded?: boolean;
   onToggleExpandStream?: () => void;
@@ -65,6 +72,10 @@ export function StageTab({
   onInterrupt,
   onCloseRun,
   onDecide,
+  onAnswer,
+  onCommands,
+  onDefaultAutonomy,
+  onAutonomy,
   onRefreshModels,
   streamExpanded = false,
   onToggleExpandStream,
@@ -79,13 +90,16 @@ export function StageTab({
   const [pickedAgent, setPickedAgent] = useState<string>('');
   const [model, setModel] = useState<string>('');
   const [effort, setEffort] = useState<string>('');
-  const [autonomy, setAutonomy] = useState<'ask' | 'auto'>('ask');
+  const standing: Autonomy = state.default_autonomy === 'auto' ? 'auto' : 'ask';
+  const [pickedAutonomy, setAutonomy] = useState<Autonomy | ''>('');
+  const autonomy = pickedAutonomy || standing;
   const [cwdDraft, setCwdDraft] = useState<string>('');
   const [prompt, setPrompt] = useState<string>('');
   const [starting, setStarting] = useState<boolean>(false);
   const [refreshingModels, setRefreshingModels] = useState<boolean>(false);
   const [decidingId, setDecidingId] = useState<string>('');
   const [confirmCloseId, setConfirmCloseId] = useState<string>('');
+  const attach = useAttachments();
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -168,7 +182,7 @@ export function StageTab({
   };
 
   const handleStart = async () => {
-    if (!spec || !prompt.trim() || starting) return;
+    if (!spec || !prompt.trim() || starting || attach.busy) return;
     setStarting(true);
     try {
       await onStartRun({
@@ -178,8 +192,10 @@ export function StageTab({
         model: model.trim() || undefined,
         effort: effort.trim() || undefined,
         autonomy,
+        ...(attach.files.length ? { files: attach.files.map((f) => f.path) } : {}),
       });
       setPrompt('');
+      attach.clear();
       setPickedAgent('');
     } finally {
       setStarting(false);
@@ -189,7 +205,21 @@ export function StageTab({
   return (
     <div class={`stage-layout ${streamExpanded ? 'expanded' : ''}`}>
       <div class="stage-side">
-      {scopedInbox.map((p) => (
+      {scopedInbox.map((p) => p.questions?.length ? (
+        <QuestionCard
+          key={p.id}
+          item={p}
+          busy={scopePending || decidingId === p.id}
+          onAnswer={(answers) => {
+            setDecidingId(p.id);
+            void onAnswer(p.run_id, p.id, answers).catch(() => {}).finally(() => setDecidingId(''));
+          }}
+          onSkip={() => {
+            setDecidingId(p.id);
+            void onDecide(p.run_id, p.id, 'deny').catch(() => {}).finally(() => setDecidingId(''));
+          }}
+        />
+      ) : (
         <div key={p.id} class="inbox-card">
           <div class="row" style="justify-content:space-between">
             <strong>⚑ Needs you · {p.engine} ({p.kind})</strong>
@@ -219,6 +249,18 @@ export function StageTab({
               }}
             >
               Allow for run
+            </button>
+            <button
+              type="button"
+              class="btn sm"
+              title="Allow this and stop asking for the rest of this run"
+              disabled={scopePending || decidingId === p.id}
+              onClick={() => {
+                setDecidingId(p.id);
+                void onAutonomy(p.run_id, 'auto').catch(() => {}).finally(() => setDecidingId(''));
+              }}
+            >
+              Auto from here
             </button>
             <button
               type="button"
@@ -270,6 +312,24 @@ export function StageTab({
 
         {launcherOpen && (
           <div id="launcherBody">
+            <label class="auto-switch">
+              <input
+                type="checkbox"
+                id="autoDefault"
+                checked={standing === 'auto'}
+                onChange={(e) => {
+                  const on = (e.target as HTMLInputElement).checked;
+                  setAutonomy('');
+                  void onDefaultAutonomy(on ? 'auto' : 'ask').catch(() => {});
+                }}
+              />
+              <span>
+                <strong>Auto for every new run, in every app</strong>{' '}
+                {standing === 'auto'
+                  ? 'On: agents edit files and run commands without asking you.'
+                  : 'Off: risky steps wait for you. On, agents edit files and run commands without asking.'}
+              </span>
+            </label>
             <div class="agents-grid" id="agentsGrid">
               {state.agents.map((a) => {
                 const activeRun = scopedRuns.find(
@@ -287,7 +347,7 @@ export function StageTab({
                     <RobotAvatar colour={a.color || '#8E9AAF'} state={st} size={32} />
                     <span class="agent-name">{a.name}</span>
                     <span class={`agent-sub ${st === 'working' ? 'pulse' : ''}`} style={st === 'working' ? 'color:var(--run);font-weight:700' : ''}>
-                      {a.installed ? (activeRun ? '● running' : 'ready') : 'missing'}
+                      {a.installed ? (activeRun ? '● running' : a.makes?.length ? `makes ${a.makes.join(', ')}` : 'ready') : 'missing'}
                     </span>
                   </button>
                 );
@@ -372,7 +432,9 @@ export function StageTab({
                     placeholder={`Describe the task for ${spec.name}…`}
                     value={prompt}
                     onInput={(e) => setPrompt((e.target as HTMLTextAreaElement).value)}
+                    {...attach.on}
                   />
+                  <AttachRow a={attach} />
                   <div class="row" style="justify-content:flex-end">
                     <button
                       type="button"
@@ -767,6 +829,7 @@ export function StageTab({
       {selRun && (
         <div class="stage-main">
           <LiveStream
+          onCommands={onCommands}
             selectedRun={selRun}
             events={events}
             partial={partial}

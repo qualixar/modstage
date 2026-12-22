@@ -1,14 +1,17 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { EventRow, RunSummary } from '../types';
+import type { Command, EventRow, RunSummary } from '../types';
 import { classifyRun, fmtTs, safeHex } from '../utils';
+import { CommandList, useCommands } from './Ask';
+import { AttachRow, MediaView, useAttachments } from './Media';
 
 interface LiveStreamProps {
   selectedRun?: RunSummary;
   events: EventRow[];
   partial: string;
   workspaceFilter: string;
-  onSend: (runId: string, text: string, now?: boolean) => Promise<void>;
+  onSend: (runId: string, text: string, now?: boolean, files?: string[]) => Promise<void>;
+  onCommands: (runId: string, search: string) => Promise<Command[]>;
   onInterrupt: (runId: string) => Promise<void>;
   onCloseRun: (runId: string) => Promise<void>;
   onNewRunForEngine?: (engine: string, cwd?: string, preferredModel?: string) => void;
@@ -22,6 +25,7 @@ const FILTER_KINDS = [
   { id: 'edit', label: 'Edits' },
   { id: 'thinking', label: 'Thinkings' },
   { id: 'message', label: 'Messages' },
+  { id: 'media', label: 'Media' },
   { id: 'denied', label: 'Approvals' },
 ] as const;
 
@@ -41,6 +45,7 @@ export function LiveStream({
   partial,
   workspaceFilter,
   onSend,
+  onCommands,
   onInterrupt,
   onCloseRun,
   onNewRunForEngine,
@@ -54,17 +59,20 @@ export function LiveStream({
   const [confirmClose, setConfirmClose] = useState<boolean>(false);
   const [sizePreset, setSizePreset] = useState<'sm' | 'md' | 'lg'>('md');
   const [composerOpen, setComposerOpen] = useState<boolean>(true);
+  const attach = useAttachments();
   const feedRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef<boolean>(true);
   const prevRunIdRef = useRef<string>('');
 
   const runId = selectedRun?.id || '';
+  const cmds = useCommands(draft, setDraft, (search) => (selectedRun?.commands ? onCommands(runId, search) : Promise.resolve([])));
 
   useEffect(() => {
     if (prevRunIdRef.current !== runId) {
       prevRunIdRef.current = runId;
       nearBottomRef.current = true;
       setDraft('');
+      attach.clear();
       setConfirmClose(false);
     }
   }, [runId]);
@@ -85,13 +93,29 @@ export function LiveStream({
     }
   }, [filtered.length, lastEvSeq, runId, partial]);
 
+  // a picture or video grows when it loads: stay at the end if the person was there
+  useEffect(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    const settle = () => {
+      if (nearBottomRef.current) el.scrollTop = el.scrollHeight;
+    };
+    el.addEventListener('load', settle, true);
+    el.addEventListener('loadedmetadata', settle, true);
+    return () => {
+      el.removeEventListener('load', settle, true);
+      el.removeEventListener('loadedmetadata', settle, true);
+    };
+  }, []);
+
   const submit = async (text: string, now = false, keepDraft = false) => {
     if (!selectedRun || sending) return;
-    const trimmed = text.trim();
-    if (!trimmed) return;
+    const trimmed = text.trim() || (attach.files.length ? 'Look at the attached files.' : '');
+    if (!trimmed || attach.busy) return;
     setSending(true);
     try {
-      await onSend(selectedRun.id, trimmed, now);
+      await onSend(selectedRun.id, trimmed, now, attach.files.map((f) => f.path));
+      attach.clear();
       if (!keepDraft && (!now || draft.trim() === trimmed)) setDraft('');
       nearBottomRef.current = true;
     } finally {
@@ -184,6 +208,7 @@ export function LiveStream({
               ev.kind === 'denied' ? '⚑' :
               ev.kind === 'edit' ? '✎' :
               ev.kind === 'thinking' ? '✻' :
+              ev.kind === 'media' ? '▣' :
               ev.kind === 'message' ? '◆' : '•';
             const label = ev.kind === 'you' ? 'you' : ev.kind === 'message' ? 'reply' : ev.kind;
             const detailLines = ev.detail ? ev.detail.split('\n').length : 0;
@@ -195,7 +220,8 @@ export function LiveStream({
                   </span>
                   <span class="ev-ts">{fmtTs(ev.ts)}</span>
                 </div>
-                {ev.detail && (
+                {ev.media && selectedRun && <MediaView runId={selectedRun.id} item={ev.media} />}
+                {ev.detail && !ev.media && (
                   <details>
                     <summary>⎿ {detailLines} line{detailLines === 1 ? '' : 's'}</summary>
                     <pre>{ev.detail}</pre>
@@ -321,16 +347,19 @@ export function LiveStream({
               </button>
             </div>
           </div>
+          {composerOpen && <AttachRow a={attach} />}
+          {composerOpen && <CommandList c={cmds} />}
           {composerOpen && (
-            <div class="composer">
+            <div class="composer" {...attach.on}>
               <input
                 type="text"
                 id="compInp"
-                placeholder={`Steer ${selectedRun.name || selectedRun.engine}…`}
+                placeholder={`Steer ${selectedRun.name || selectedRun.engine}…${selectedRun.commands ? ` or type / for its ${selectedRun.commands} commands` : ''}`}
+                autocomplete="off"
                 value={draft}
                 onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void submit(draft, false);
+                  if (!cmds.onKey(e) && e.key === 'Enter') void submit(draft, false);
                 }}
               />
               <button

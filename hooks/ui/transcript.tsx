@@ -94,6 +94,13 @@ function row(el: any, ev: EventView, t: TranscriptView, act: (a: TranscriptActio
           {detailBlock(el, ev, expanded, rk, act, true)}
         </Box>
       )
+    case 'media':   // no picture here: Claude Code's desktop pane jumps while scrolling when it holds one
+      return (
+        <Box key={key} flexDirection="column">
+          <Text wrap="wrap"><Text color={t.colour} bold>▣ {ev.text}</Text></Text>
+          <Text wrap="wrap" dimColor>  {ev.detail}</Text>
+        </Box>
+      )
     case 'plan':
       return <Text key={key} wrap="wrap"><Text color="#E0AF68">☰ </Text><Text dimColor>{ev.text.replace(/\n/g, '  ')}</Text></Text>
     case 'error':

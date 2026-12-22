@@ -19,6 +19,8 @@ export type PanelAction =
   | { type: 'boardTo'; to: string }
   | { type: 'boardPost'; to: string; text: string }
   | { type: 'follow' }
+  | { type: 'defaultAutonomy'; autonomy: 'ask' | 'auto' }
+  | { type: 'fullPanel' }
   | { type: 'openPane'; pane: PaneName }
   | { type: 'closePane'; pane: PaneName }
 
@@ -81,7 +83,7 @@ export function toggleBlock(v: View, block: Block): View {
 export const shown = (v: View, b: Block): boolean => !v.hide.includes(b)
 
 /** The tool row: model refresh, bridge restart (two steps), and a toggle per block. */
-export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}) {
+export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}, standing: 'ask' | 'auto' = 'ask') {
   const { Box, Text, Button } = el
   const toggle = (b: Block, on: string, off: string) => (
     <Button key={`blk:${b}`} label={shown(v, b) ? on : off}
@@ -92,6 +94,9 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
   return (
     <Box key="toolbar" flexDirection="column" rowGap={1}>
       <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
+        <Button key="full-panel" label="Full panel ↗" variant="primary" onPress={() => act({ type: 'fullPanel' })} />
+        <Button key="auto-default" label={standing === 'auto' ? '● Auto for every run: on' : '○ Auto for every run: off'}
+          onPress={() => act({ type: 'defaultAutonomy', autonomy: standing === 'auto' ? 'ask' : 'auto' })} />
         <Button key="pane:telemetry" label="Telemetry ↗" onPress={() => act({ type: 'openPane', pane: 'telemetry' })} />
         <Button key="pane:board" label="Board ↗" onPress={() => act({ type: 'openPane', pane: 'board' })} />
         {toggle('launcher', 'Hide launcher', 'Show launcher')}
@@ -102,6 +107,7 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
         {v.confirmRestart ? null
           : <Button key="tool:restart" label={busy('tool:restart', '⟲ Restart bridge', 'Restarting…', '✓ Restarted')} onPress={() => act({ type: 'restartBridge', confirmed: false })} />}
       </Box>
+      {standing === 'auto' ? <Text key="auto-note" color={WARN} wrap="wrap">Auto: new runs, in every app, edit files and run commands without asking you.</Text> : null}
       {v.confirmRestart ? (
         <Box key="restart-ask" flexDirection="column" borderStyle="round" borderColor={WARN} paddingX={1}>
           <Text color={WARN} wrap="wrap">Restart the bridge? It ends every agent it runs, in every Claude Code session and Antigravity window{liveRuns ? ` (${liveRuns} working here)` : ''}. Their logs stay on disk.</Text>

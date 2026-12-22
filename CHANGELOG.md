@@ -2,6 +2,33 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.2.0 - 2026-12-22
+
+### Added
+
+- **Auto for every new run, in every app.** One switch in the panel (Claude Code's tool row, Antigravity, the browser) sets what a run gets when nobody names a mode. It starts off; only you can change it from a panel, and no tool a model can call touches it. **Auto from here** on an approval card switches one run and allows what it was waiting for. In Auto, agents edit files and run commands without asking. A file another agent claimed and a question to you still wait; a question in an Auto run waits one minute, then the agent goes on without an answer.
+- **ModStage in Codex, Hermes, Qoder and OpenCode.** `modstage-cli setup` adds it with each app's own `mcp add`, after a backup of the config, and updates Antigravity too. Ask the app to open ModStage and it gives you a one-time link to the full panel.
+- **The full panel from Claude Code.** **Full panel ↗**, or asking Claude to open it (`stage_panel`), opens the browser panel for this session, where video plays and the page scrolls normally.
+- **Hermes's whole command list.** Over ACP Hermes names 14 commands. ModStage now lists everything it serves, its skills, and the skills you switched off to keep its prompt short: those start from their `SKILL.md`.
+- **Pictures, video and sound that agents make are shown.** Until now ModStage dropped them without a word: Codex could make an image and the run showed only its closing sentence. Every agent's media now appears in the stream (video plays and seeks in the panel), with a **Media** filter and **Copy path**, and `stage_wait` / `stage_status` list the files. Media arrives either through the CLI's protocol or as a path in its output; a path counts only when the file was written after the run started and its bytes are media.
+- **Muse Studio, a new agent for images, video and 3D on your Muse plan.** `muse serve`, which the Muse agent uses, has no media tools; `muse exec` does. Follow-ups keep the session ("now animate it"), and each turn says how much of the plan is used. In Ask mode it has no shell.
+- **Hand any file to any agent.** `files` on `stage_start` and `stage_send`, and **+ Files**, paste or drop in the panel: video, sound, PDFs and large images. A CLI that takes no image inside a message (Grok, Antigravity, Claude, Qoder) now gets the file's path, or its own attach flag, instead of a refusal.
+- **Antigravity asks you.** ModStage now runs it through `agy acp`: each command or edit that needs permission waits in Needs you, pictures go inside the message, and Interrupt stops the turn instead of the process. An older `agy` without `acp` keeps the read-only print mode.
+- **Agents' questions reach you.** A question from Codex or Muse, or a form from a tool server, shows as a card with its choices, a box to type in, and Skip. Nothing answers for you, Auto runs included, and an answer that does not fit is sent back to you. A request for a secret is refused.
+- **Codex can use your own tool servers.** Its "allow this tool?" request was declined unseen; it is now an ordinary approval, with the arguments shown.
+- **Slash commands.** Type `/` in the panel to search what the run's own CLI has, skills included (`/compact`, `/review`, `/goal`, `/model`...), or use `stage_commands` and send `/name arguments` with `stage_send`. Commands that switch approvals off, such as Grok's `/always-approve`, are never passed on.
+- `MODSTAGE_TRACE=<folder>` writes each CLI's protocol messages to a private file, for bug reports. It holds whole conversations and is off by default.
+
+### Changed
+
+- **A CLI signed in to a plan no longer sees its own vendor's API key.** Codex (`OPENAI_API_KEY`, `CODEX_API_KEY`), Muse (`META_API_KEY`) and Grok (`XAI_API_KEY`, `GROK_CODE_XAI_API_KEY`) could bill the API although you pay for a plan. The run says when a key was held back. To pass it on, set `"api_keys": "keep"` for that agent in `~/.modstage/agents.json`.
+
+### Fixed
+
+- **Errors say why.** A CLI's own reason was cut off: Grok's empty balance read "Internal error". It now reads "usage balance exhausted".
+- Restarting the bridge with several agents open could fail because the old one still held the port while it closed them one by one. It closes them together now.
+- A step type ModStage does not know from Codex is named in the stream instead of dropped.
+
 ## 0.1.4 - 2026-12-22
 
 ### Fixed

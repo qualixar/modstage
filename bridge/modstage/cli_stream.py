@@ -14,9 +14,10 @@ import tempfile
 import threading
 from collections import deque
 
-from .coordination import agent_env, brief, mcp_server
+from . import commands
+from .coordination import agent_env, brief, dropped_keys, mcp_server
 from .detail import args_detail, clip, edit_detail
-from .images import NoImages
+from .images import attached, with_paths
 from .registry import argv
 from .run import APPROVAL_TIMEOUT_S, Run
 
@@ -30,10 +31,6 @@ def _short(value, limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-NO_IMAGES = ("This CLI print adapter takes text only: ModStage cannot attach image files to it directly. "
-             "Describe the image in words, or use Codex, Muse, Kimi, Qwen Code or OpenCode for images.")
-
-
 class CliStreamAdapter:
     """Adapter for `claude -p` and `qodercli -p` NDJSON stream-json output."""
 
@@ -44,7 +41,7 @@ class CliStreamAdapter:
         self.closed = False
         self.cancelling = False
         self.in_flight = False
-        self.held: list[str] = []
+        self.held: list[tuple[str, list[dict] | None]] = []
         self.tools: dict[str, tuple[str, dict]] = {}
         self.message = ""
         self.restarts_to_interrupt = False
@@ -60,21 +57,22 @@ class CliStreamAdapter:
         self._allowed_for_run: set[str] = set()
 
     def start(self) -> None:
-        if self.run.start_images:
-            raise NoImages(NO_IMAGES)
-        self._launch(f"{brief(self.run)}\n\nTask:\n{self.run.prompt}")
+        self._launch(self._first_prompt(), self.run.start_images)
+
+    def _first_prompt(self) -> str:
+        if commands.parse(self.run.prompt):
+            return self.run.prompt  # a slash command goes as typed: nothing may stand before the slash
+        return f"{brief(self.run)}\n\nTask:\n{self.run.prompt}"
 
     def send(self, text: str, images: list[dict] | None = None) -> str:
-        if images:
-            raise NoImages(NO_IMAGES)
-        self.run.add("you", text)
+        self.run.add("you", text + attached(images))
         with self._lock:
             if self.in_flight:
-                self.held.append(text)
+                self.held.append((text, images))
                 self.run.set(queued=len(self.held))
                 return "queued: it runs when the current turn ends (interrupt first to redirect now)"
             self.in_flight = True
-        self._launch(text)
+        self._launch(text, images)
         return "started a new turn"
 
     def interrupt(self) -> str:
@@ -127,7 +125,7 @@ class CliStreamAdapter:
             self._mcp_cfg_path = path
             return path
 
-    def _build_cmd(self, prompt: str) -> list[str]:
+    def _build_cmd(self, prompt: str, files: list[dict] | None = None) -> list[str]:
         run = self.run
         cmd = argv(run.spec, run.model, run.effort)
         if run.autonomy == "auto":
@@ -142,7 +140,10 @@ class CliStreamAdapter:
         cmd += ["--mcp-config", cfg_path]
         if self.session_id:
             cmd += ["--resume", self.session_id]
-        cmd += ["-p", "--", prompt]
+        attach = run.spec.get("attach_args")  # a CLI that takes files on its command line (Qoder)
+        for f in (files or []) if attach else []:
+            cmd += [a.replace("{path}", f["path"]) for a in attach]
+        cmd += ["-p", "--", prompt if attach else with_paths(prompt, files)]
         return cmd
 
     # ---- permission requests (ask mode, CLIs with a permission prompt tool) ----
@@ -169,7 +170,7 @@ class CliStreamAdapter:
         """One permission request from the CLI, raised in the Needs-you inbox. Blocks until the person
         decides, the approval times out, or the turn or run ends; anything but an allow is a deny."""
         run = self.run
-        if not self._asks_through_modstage():
+        if not run.spec.get("prompt_tool_args"):
             return {"behavior": "deny", "message": "this run does not ask through ModStage"}
         tool = str(body.get("tool_name") or "tool")[:120]
         inp = body.get("input") if isinstance(body.get("input"), dict) else {}
@@ -222,7 +223,7 @@ class CliStreamAdapter:
         for ev in waiting:
             ev.set()
 
-    def _launch(self, prompt: str) -> None:
+    def _launch(self, prompt: str, files: list[dict] | None = None) -> None:
         run = self.run
         with self._lock:
             self.in_flight = True
@@ -239,8 +240,9 @@ class CliStreamAdapter:
             }
         run.set(status="running", activity="thinking", blocked="", queued=len(self.held))
         try:
-            cmd = self._build_cmd(prompt)
-            env = {**os.environ, "NO_COLOR": "1", **agent_env(run)}
+            cmd = self._build_cmd(prompt, files)
+            gone = dropped_keys(run)
+            env = {**{k: v for k, v in os.environ.items() if k not in gone}, "NO_COLOR": "1", **agent_env(run)}
             # Strip CLAUDECODE nesting guard so bridge-managed claude runs cleanly even if bridge was
             # started from inside a Claude Code session.
             if run.engine == "claude":
@@ -281,7 +283,7 @@ class CliStreamAdapter:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if msg.get("type") == "result":
+                if self._is_last(msg):
                     saw_result = True
                 try:
                     self._event(msg)
@@ -295,7 +297,7 @@ class CliStreamAdapter:
         with self._lock:
             cancelled = self.cancelling
             self.cancelling = False
-            next_text = self.held.pop(0) if self.held else None
+            next_text, next_files = self.held.pop(0) if self.held else (None, None)
             self.in_flight = bool(next_text)
             if self.proc is proc:
                 self.proc = None
@@ -303,7 +305,7 @@ class CliStreamAdapter:
         if cancelled:
             run.add("status", "interrupted")
             if next_text is not None:
-                self._launch(next_text)
+                self._launch(next_text, next_files)
                 return
             run.set(status="interrupted", activity="interrupted", queued=0)
             return
@@ -318,7 +320,7 @@ class CliStreamAdapter:
                 run.set(final_text=self.message.strip(), partial="")
             run.add("status", "turn finished")
         if next_text is not None:
-            self._launch(next_text)
+            self._launch(next_text, next_files)
             return
         if run.status not in ("error", "interrupted"):
             run.set(status="idle", activity="idle", queued=0)
@@ -332,6 +334,9 @@ class CliStreamAdapter:
                 with self._lock:
                     self._stderr_tail.append(txt[:240])
 
+    def _is_last(self, msg: dict) -> bool:
+        return msg.get("type") == "result"
+
     def _event(self, msg: dict) -> None:
         run = self.run
         ev = msg.get("type")
@@ -342,6 +347,8 @@ class CliStreamAdapter:
                 run.set(session_id=sid)
             if msg.get("model"):
                 run.set(model=msg["model"])
+            run.commands = [commands.entry(c) if isinstance(c, str) else commands.entry(c.get("name", ""), c.get("description"))
+                            for c in msg.get("slash_commands") or []]
             return
         if ev == "assistant":
             inner = msg.get("message") or {}
@@ -398,6 +405,8 @@ class CliStreamAdapter:
                     else:
                         out = str(raw or "")
                     run.add("result", f"{name} done", clip(out) if out.strip() else None)
+                    if name != "Read":  # Read only hands back a file that was already there
+                        run.add_media_blocks(raw, name)
             return
         if ev == "result":
             sid = msg.get("session_id")

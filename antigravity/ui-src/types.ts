@@ -14,6 +14,7 @@ export type AgentInfo = {
   protocol: string;
   steer: string;
   installed: boolean;
+  makes?: string[];
   version?: string;
   note?: string;
   install?: string;
@@ -43,7 +44,23 @@ export type PendingApproval = {
   kind: string;
   title: string;
   detail?: string;
+  questions?: Question[];
 };
+
+export type Question = {
+  id: string;
+  header: string;
+  text: string;
+  options: Array<{ label: string; value: string; description?: string }>;
+  multi: boolean;
+  free: boolean;
+  type: string;
+  required: boolean;
+};
+
+export type Autonomy = 'ask' | 'auto';
+
+export type Command = { name: string; description: string; hint: string };
 
 export type RunSummary = {
   id: string;
@@ -67,6 +84,10 @@ export type RunSummary = {
   autonomy?: string;
   usage: Usage;
   pending?: PendingApproval[];
+  media?: MediaItem[];
+  commands?: number;
+  asks?: boolean;
+  allowance?: { window: number | null; weekly: number | null } | null;
   source?: string;
   agent_type?: string;
   steps?: number;
@@ -76,7 +97,17 @@ export type RunSummary = {
   read_only?: boolean;
 };
 
+export type MediaItem = {
+  id: string;
+  kind: 'image' | 'video' | 'audio' | 'model';
+  mime: string;
+  name: string;
+  path: string;
+  bytes: number;
+};
+
 export type EventRow = {
+  media?: MediaItem;
   seq: number;
   ts?: number;
   kind: string;
@@ -212,6 +243,7 @@ export type BoardPayload = {
 };
 
 export type StatePayload = {
+  default_autonomy?: 'ask' | 'auto';
   cwd?: string;
   workspace?: string;
   bridge_error?: string;

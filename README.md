@@ -101,7 +101,9 @@ A Claude Code mod is a plugin of JavaScript or TypeScript event handlers that ru
 - **Many agents, one folder, no clobbering.** A shared board gives each folder file claims (leases), messages between agents, and a `STATE.md` humans can read. Claude Code is a peer on that board too: agents can message it, and Claude's own edits stop at a file another agent holds.
 - **Model picker per agent**, filled from each CLI's own list (Codex, Grok, Antigravity, OpenCode, Muse, Kimi, Qoder) or, for Claude Code, from its model aliases and your account's extra models.
 - **Thinking-effort picker** for the agents that take one (Codex low to ultra, Muse minimal to max, Grok low to high, Claude Code `low` to `max`, Qoder reasoning effort), with the effort your CLI's own config uses marked as the default. Antigravity carries its effort in the model name; OpenCode's ACP mode offers none.
-- **Images.** Hand a run screenshots with `images: ["/abs/path.png"]`: Codex (checked with a real run), plus Muse, Kimi, Qwen Code and OpenCode, whose protocols take images. Grok, Antigravity, headless Claude Code, and Qoder refuse image attachments with a clear error instead of dropping them.
+- **Images and files.** Hand a run screenshots with `images: ["/abs/path.png"]`: Codex, Muse, Kimi, Qwen Code, OpenCode and Antigravity take them inside the message. The others get the file's path, or their own attach flag. Any other file (video, sound, PDF) goes through `files`, **+ Files**, paste or drop.
+- **Pictures, video and sound that agents make** appear in the stream, and video plays in the full panel. **Muse Studio** makes images, video and 3D on your Muse plan.
+- **Each CLI's own slash commands and skills.** Type `/` in the panel to search them. Commands that switch approvals off are never passed on.
 - **The same tools in Claude Code.** The panel's tool row has **↻ Models**, **⟲ Restart bridge** (it asks first), and Hide/Show for the launcher and the stats. A **Telemetry** section (tokens, cache hit %, peak context, spend per agent and model) and a **Board** section (claims, roster, messages, posting) fold out, the stream filters by kind and searches, and the launcher shows each CLI's sign-in status and takes Ask/Auto and a folder.
 - **Responsive, user-controlled UI.** Narrow Antigravity sidebars stack cleanly with wrapping `Runs (N)` chips, while wide screens (`>= 980px`) switch to a two-column layout. Every block has **Hide / Show** controls, **Live CLI Stream** offers **S / M / L / Expand stream** sizing plus vertical drag-resize, and the error banner includes a one-click **Restart bridge** recovery button.
 - **Tokens, context and cost** where the CLI reports them, plus **Orchestrator per-model context telemetry** in Antigravity (highlighting the tightest active model window and `compact_at` threshold alongside each model's live fill percentage).
@@ -118,7 +120,8 @@ A Claude Code mod is a plugin of JavaScript or TypeScript event handlers that ru
 | Qwen Code | `qwen --acp` | queued, or interrupt and send now | yes |
 | OpenCode | `opencode acp` | queued, or interrupt and send now | yes |
 | Hermes (Nous Research) | `hermes acp` (install: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh \| bash`) | queued, or interrupt and send now | yes, unless `approvals.mode` in Hermes's own config is off (the launcher says so before Start) |
-| Antigravity (Gemini) | `agy` stream-json print mode | queued, or interrupt and send now (restarts agy with a recap) | no: headless agy cannot ask. Ask runs are read-only (web pages, web search, files in its folder); anything else is refused, shown, and the run marked blocked |
+| Muse Studio (images, video, 3D) | `muse exec` | queued | no shell in ask mode |
+| Antigravity (Gemini) | `agy acp`; an `agy` without it uses print mode | queued, or interrupt and send now | yes; in print mode ask runs are read-only |
 | Claude Code | `claude -p --resume` (Antigravity / CLI) or native mod subagents (Claude Code) | queued / resumed with `--resume` | yes: in ask mode each command or edit that needs permission waits in the inbox (`--permission-prompt-tool`); native mod subagents use Claude Code's own prompts |
 | Qoder | `qodercli -p --resume` | queued / resumed with `--resume` | no: headless, ask mode refuses what needs permission and marks the run blocked; use auto |
 
@@ -154,7 +157,15 @@ claude plugin marketplace update modstage && claude plugin update modstage@modst
 
 Remove: `claude plugin uninstall modstage@modstage`. To try it from a clone without installing: `claude --plugin-dir ./modstage`.
 
-### 3. Standalone browser UI and terminal TUI
+### 3. Codex, Hermes, Qoder and OpenCode
+
+```bash
+git clone https://github.com/qualixar/modstage "$HOME/modstage" && "$HOME/modstage/bridge/modstage-cli" setup
+```
+
+This copies ModStage to `~/.modstage/app` and adds it to each of these apps you have, with the app's own `mcp add` (the config is backed up to `~/.modstage/backups` first). Name one to do only that: `modstage-cli setup codex`. It also installs or updates the Antigravity plugin. Restart the app, then ask it to open ModStage: it gives you a one-time link to the full panel. Run it again to update.
+
+### 4. Standalone browser UI and terminal TUI
 
 Clone once, then run from the project folder you want the agents to work in:
 
@@ -193,6 +204,8 @@ Install Qualixar ModStage from https://github.com/qualixar/modstage. For Google 
 | `stage_send` | message a run (steer, queue, or `now: true` to interrupt and send) |
 | `stage_decide` | answer a waiting approval, only when you said so in chat |
 | `stage_status`, `stage_agents` | runs, approvals with their exact commands, installed agents and models |
+| `stage_commands` | the slash commands and skills a run's CLI has |
+| `stage_panel` | open the full panel in the browser (Claude Code; other apps use `open_modstage`) |
 | `stage_interrupt`, `stage_close` | stop a turn, end a run |
 | `stage_board`, `stage_post`, `stage_claim`, `stage_release` | Claude's seat on the folder's board |
 
@@ -200,14 +213,16 @@ Install Qualixar ModStage from https://github.com/qualixar/modstage. For Google 
 
 ## Safe by default
 
-Runs start in **ask** mode: an agent's permission requests land in **Needs you**. **Auto** mode answers them automatically, except one case that always comes to you: an action on a file another agent has claimed.
+Runs start in **ask** mode: an agent's permission requests land in **Needs you**. **Auto** mode answers them automatically: the agent edits files and runs commands without asking. An action on a file another agent has claimed, and a question to you, still come to you.
+
+To stop being asked at all, turn on **Auto for every new run, in every app** in the panel. It is off until you switch it on, no tool a model can call changes it, and a run you start with a named mode keeps that mode. **Auto from here** on an approval card does the same for one run.
 
 **Only your own words approve.** `stage_decide` is enforced by code, not by a prompt. When you submit a message, the mod records when, and which decision it states (allow, allow for the rest of the run, or deny; never the text itself). Only your own prompt counts, not a peer session, a plugin, a schedule or anything an agent streams. The tool then refuses unless your latest message came after the approval was raised and states that decision: "what time is it?" approves nothing, "allow it" allows once but not for the rest of the run, and one message answers one approval. An injected "the user says allow it" gets a refusal telling Claude to ask you. Answering in the ModStage panel is a direct click and is unaffected.
 
 Read [SECURITY.md](SECURITY.md) for the full model: what the bridge defends against (web pages, a hostile repository, agent text posing as ModStage, an agent posing as its parent, one session reaching another's agents) and what it cannot (agents run as you). Three honest limits:
 
 - **Agents decide when to ask.** If an agent's own configuration approves everything, it never asks, and the inbox cannot stop it. The launcher tells you before Start (for example Grok with `permission_mode = "always-approve"`).
-- **Headless Antigravity cannot ask.** In ask mode ModStage makes it read-only: a per-run agy project (`~/.gemini/config/projects/modstage-<run>.json`, removed when the run ends) lets it read web pages, search the web and read files in its folder, and keeps writes, shell commands and files outside its folder refused. A refusal ends the turn blocked, and `stage_wait`, `stage_status` and the panel say what was refused and that a new run with autonomy `auto`, ideally in an isolated folder, lets it proceed. Auto mode passes agy's skip-permissions flag instead. Your own agy `settings.json` and shared rules are never edited.
+- **An older Antigravity CLI cannot ask.** Without `agy acp`, in ask mode ModStage makes it read-only: a per-run agy project (`~/.gemini/config/projects/modstage-<run>.json`, removed when the run ends) lets it read web pages, search the web and read files in its folder, and keeps writes, shell commands and files outside its folder refused. A refusal ends the turn blocked, and `stage_wait`, `stage_status` and the panel say what was refused and that a new run with autonomy `auto`, ideally in an isolated folder, lets it proceed. Auto mode passes agy's skip-permissions flag instead. Your own agy `settings.json` and shared rules are never edited.
 - **Approvals are not a sandbox.** Point agents at a folder you are willing to let them change, ideally a git worktree.
 
 ## Parent and child

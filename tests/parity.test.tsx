@@ -153,6 +153,28 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 
+  test(`Auto for every run is saved by a press, and Full panel opens this session's link (${surface})`, async ($, on) => {
+    const b: Bridge = { runs: { new00001: run('new00001') }, decided: [], session: 'sess-A', agents: AGENTS }
+    fakeBridge(on, b)
+    const ran: unknown[] = []
+    on('process.run', (_$: any, e: any) => { ran.push(e.argv ?? e.command ?? e.args ?? e); return { value: { exitCode: 0, stdout: '', stderr: '' } } })
+    await seed($, on)
+    const ui: any = await pane($, surface, 80)
+    expect(b.standing).toBeUndefined()
+    await ui.press({ key: 'auto-default' })
+    expect(b.standing).toBe('auto')
+    expect(await ui.find({ text: /Auto for every run: on/ })).toBeTruthy()
+    await ui.press({ key: 'auto-default' })
+    expect(b.standing).toBe('ask')
+    await ui.press({ key: 'full-panel' })
+    expect(JSON.stringify(ran)).toContain('http://127.0.0.1:5555/?k=once')
+    expect(JSON.stringify(await $.tool.call({ tool: 'mcp__modstage__stage_panel' } as any))).toContain('5555/?k=once')
+    // a run Claude starts without naming a mode leaves the choice to the person's setting
+    await $.tool.call({ tool: 'mcp__modstage__stage_start', engine: 'codex', prompt: 'x' } as any)
+    expect(b.started?.at(-1)?.autonomy).toBeUndefined()
+    await ui.unmount()
+  })
+
   test(`telemetry, board, filter and hide/show (${surface})`, async ($, on) => {
     const events_log = [{ seq: 1, kind: 'message', text: 'Finished the api' }, { seq: 2, kind: 'tool', text: 'Bash pytest' }]
     const b: Bridge = { runs: { new00001: run('new00001', { events_log, usage: usage({ input: 2000, cached: 1500, output: 100, cost_usd: 0.1 }) }) },

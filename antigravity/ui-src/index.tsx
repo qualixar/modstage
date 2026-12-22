@@ -159,7 +159,7 @@ function ModStageApp() {
     let alive = true;
     const init = async () => {
       if (!webMode) {
-        const app = new App({ name: 'ModStage', version: '0.1.4' }, {});
+        const app = new App({ name: 'ModStage', version: '0.2.0' }, {});
         setMcpApp(app);
         app.ontoolresult = (result: any) => {
           if (!alive) return;
@@ -392,10 +392,10 @@ function ModStageApp() {
               await refresh(true);
             })
           }
-          onSend={(runId, text, now = false) =>
+          onSend={(runId, text, now = false, files = []) =>
             runSafely(async () => {
               const conv = sessionId || state.active_session_id || undefined;
-              await callTool('app_send', { run_id: runId, text, now, ...(conv ? { conversation_id: conv } : {}) });
+              await callTool('app_send', { run_id: runId, text, now, ...(files.length ? { files } : {}), ...(conv ? { conversation_id: conv } : {}) });
               await refresh(false);
             })
           }
@@ -422,6 +422,30 @@ function ModStageApp() {
               await refresh(false);
             })
           }
+          onAnswer={(runId, approvalId, answers) =>
+            runSafely(async () => {
+              const conv = sessionId || state.active_session_id || undefined;
+              await callTool('app_decide', { run_id: runId, approval_id: approvalId, answers, ...(conv ? { conversation_id: conv } : {}) });
+              await refresh(false);
+            })
+          }
+          onDefaultAutonomy={(autonomy) =>
+            runSafely(async () => {
+              await callTool('app_settings', { autonomy });
+              await refresh(false);
+            })
+          }
+          onAutonomy={(runId, autonomy) =>
+            runSafely(async () => {
+              const conv = sessionId || state.active_session_id || undefined;
+              await callTool('app_autonomy', { run_id: runId, autonomy, ...(conv ? { conversation_id: conv } : {}) });
+              await refresh(false);
+            })
+          }
+          onCommands={async (runId, search) => {
+            const conv = sessionId || state.active_session_id || undefined;
+            return (await callTool('app_commands', { run_id: runId, search, ...(conv ? { conversation_id: conv } : {}) })).commands || [];
+          }}
           onRefreshModels={() =>
             runSafely(async () => {
               await callTool('app_refresh_agents', {});

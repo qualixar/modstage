@@ -175,12 +175,12 @@ class Ep4ExtensionTests(unittest.TestCase):
                 self.assertIn("--resume", cmd2)
                 self.assertIn("--dangerously-skip-permissions", cmd2)
 
-                r.start_images = [{"path": "/tmp/a.png", "media_type": "image/png"}]
-                with self.assertRaises(cli_stream.NoImages):
-                    ad.start()
-                r.start_images = []
-                with self.assertRaises(cli_stream.NoImages):
-                    ad.send("img", images=[{"path": "/tmp/a.png", "media_type": "image/png"}])
+                pic = [{"path": "/tmp/a.png", "media_type": "image/png", "inline": True}]
+                self.assertIn("/tmp/a.png (image/png)", ad._build_cmd("look", pic)[-1])  # claude opens it by its path
+                q = run.Run(registry.load()["qoder"], "say hi", tmp, None, None)
+                qcmd = cli_stream.CliStreamAdapter(q)._build_cmd("look", pic)
+                self.assertEqual(qcmd[qcmd.index("--attachment") + 1], "/tmp/a.png")  # qoder has a flag for it
+                self.assertEqual(qcmd[-1], "look")
 
                 # Turn 1: inclusive input (2 + 77500 + 1000 = 78502) + modelUsage.contextWindow
                 ndjson_t1 = [
@@ -237,10 +237,10 @@ class Ep4ExtensionTests(unittest.TestCase):
 
                 # Cancelled + queued follow-up in _read
                 ad.cancelling = True
-                ad.held = ["follow-up"]
+                ad.held = [("follow-up", None)]
                 with mock.patch.object(ad, "_launch") as m_launch2:
                     ad._read(FakeProc([], 0))
-                    m_launch2.assert_called_once_with("follow-up")
+                    m_launch2.assert_called_once_with("follow-up", None)
 
                 # Non-zero exit without result includes stderr tail
                 fp_err = FakeProc([], 1, stderr_lines=["auth expired"])
@@ -267,7 +267,7 @@ class Ep4ExtensionTests(unittest.TestCase):
                     self.assertEqual(ad.interrupt(), "stopped")
                     ad.in_flight = False
                     ad.send("now msg")
-                    m_launch.assert_called_once_with("now msg")
+                    m_launch.assert_called_once_with("now msg", None)
                     ad.proc = FakeProc([], 0)
                     ad.close()
                 self.assertFalse(os.path.exists(cfg_file))

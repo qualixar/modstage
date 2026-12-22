@@ -10,8 +10,9 @@ import os
 import time
 import uuid
 
-from .coordination import agent_env, brief, mcp_server
-from .images import b64
+from . import commands, questions, registry
+from .coordination import agent_env, brief, dropped_keys, mcp_server
+from .images import attached, b64, split, with_paths
 from .registry import argv
 from .run import Run
 from .stdio_rpc import StdioRpc
@@ -84,7 +85,7 @@ class MuseAdapter:
         self.rpc = StdioRpc(argv(run.spec, run.model) + _effort_args(run) + _stage_tools(run), run.cwd,
                             on_notify=self._notify, on_request=self._request,
                             on_exit=self._exited, on_stderr=self._stderr, jsonrpc=True,
-                            env=agent_env(run))
+                            env=agent_env(run), drop=dropped_keys(run))
 
     # ---- control ----
 
@@ -97,10 +98,62 @@ class MuseAdapter:
         session = started.get("session") or {}
         self.session_id = session.get("sessionId")
         run.set(session_id=self.session_id, model=session.get("modelId") or run.model)
+        if command := commands.parse(run.prompt):
+            self._load_commands()
+            self.command(*command, run.start_images, echo=False)
+            return
         self._turn(f"{brief(run)}\n\nTask:\n{run.prompt}", if_busy=None, images=run.start_images)
+        self._load_commands()
+
+    # ---- slash commands: MSP has a call or an input part for each ----
+
+    def _load_commands(self) -> None:
+        found = [commands.entry("compact", "Compact the conversation to free up the context window", "what to keep"),
+                 commands.entry("goal", "Keep working until this goal is reached", "goal"),
+                 commands.entry("model", "Switch the model", "model id"),
+                 commands.entry("effort", "Switch the thinking effort", "low, medium, high, xhigh")]
+        try:
+            rows = self.rpc.call("skill/list", {"sessionId": self.session_id}, timeout=30).get("skills") or []
+            found += [commands.entry(s["selector"], s.get("description"), s.get("argumentHint"), skill=True)
+                      for s in rows if s.get("selector") and s["selector"] not in {f["name"] for f in found}]
+        except Exception as exc:
+            self.run.add("warning", f"could not list Muse's skills: {exc}")
+        self.run.commands = found
+
+    def command(self, name: str, args: str, files: list[dict] | None = None, echo: bool = True) -> str:
+        run = self.run
+        known = next((c for c in run.commands if c["name"] == name), None)
+        if known is None:
+            raise ValueError(f"Muse has no /{name} here. Type / to see what it has")
+        if name in ("goal", "model", "effort") and not args:
+            raise ValueError(f"/{name} needs a value")
+        if name == "model":
+            registry.check_model("muse", args)
+        if name == "effort":
+            registry.check_effort("muse", run.model, args)
+        if echo:
+            run.add("you", f"/{name} {args}".strip() + attached(files))
+        base = {"commandId": _cid(), "sessionId": self.session_id}
+        if known.get("skill"):
+            self._turn(args, if_busy="steer", images=files, skill={"type": "skill", "selector": name, **({"arguments": args} if args else {})})
+            return "started the skill"
+        if name == "compact":
+            self.rpc.call("session/compact", {**base, "ifBusy": "queue", **({"instructions": args} if args else {})})
+            return "compacting"
+        if name == "model":
+            self.rpc.call("session/setModel", {**base, "model": {"modelId": args}})
+            run.set(model=args)
+        elif name == "effort":
+            self.rpc.call("session/setReasoningEffort", {**base, "reasoningEffort": args})
+            run.set(effort=args)
+        else:
+            self.rpc.call("goal/set", {**base, "objective": args})
+            self._turn(args, if_busy="steer", images=files)
+            return "goal set"
+        return f"{name} is now {args}"
 
     def send(self, text: str, images: list[dict] | None = None) -> str:
-        self.run.add("you", text + (f"  [+{len(images)} image(s)]" if images else ""))
+        self.run.add("you", text + attached(images))
         if self.turn_id and self.run.status == "running":
             self.rpc.call("turn/steer", {"commandId": _cid(), "sessionId": self.session_id,
                                          "expectedTurnId": self.turn_id, "input": _inputs(text, images)})
@@ -120,9 +173,9 @@ class MuseAdapter:
     def close(self) -> None:
         self.rpc.close()
 
-    def _turn(self, text: str, if_busy: str | None, images: list[dict] | None = None) -> None:
+    def _turn(self, text: str, if_busy: str | None, images: list[dict] | None = None, skill: dict | None = None) -> None:
         self.run.set(status="running", activity="thinking", partial="")
-        params = {"commandId": _cid(), "sessionId": self.session_id, "input": _inputs(text, images)}
+        params = {"commandId": _cid(), "sessionId": self.session_id, "input": [skill] + _inputs(text, images)[1:] if skill else _inputs(text, images)}
         if if_busy:
             params["ifBusy"] = if_busy
         reply = self.rpc.call("turn/start", params)
@@ -198,6 +251,9 @@ class MuseAdapter:
 
     def _request(self, msg: dict) -> None:
         method, p = msg["method"], msg.get("params") or {}
+        if method == "userInput/request":
+            self._ask(msg["id"], p)
+            return
         if method != "approval/request":
             self.run.add("warning", f"Muse asked {method}; declined (not supported yet)")
             self.rpc.answer(msg["id"], error="modstage does not serve this request")
@@ -220,6 +276,19 @@ class MuseAdapter:
 
         self.run.request_approval(subject.get("kind") or "tool", title, f"{p.get('toolName', 'tool')}: {what}", answer, paths)
 
+    def _ask(self, rid, p: dict) -> None:
+        self.rpc.answer(rid, {})  # acknowledge; the answer goes back through userInput/answer
+        items = questions.from_muse(p.get("questions") or [])
+
+        def answer(got: dict | None) -> None:
+            base = {"commandId": _cid(), "sessionId": self.session_id, "userInputId": p.get("userInputId")}
+            if got is None:
+                self.rpc.call("userInput/cancel", {**base, "reason": "the user skipped it"})
+            else:
+                self.rpc.call("userInput/answer", {**base, "answers": questions.as_muse(items, got)})
+
+        self.run.request_question(items[0]["text"] if items else "Muse has a question", items, answer)
+
     def _stderr(self, line: str) -> None:
         self.stderr_tail = (self.stderr_tail + [line.rstrip()])[-5:]
 
@@ -240,4 +309,6 @@ def _text(text: str) -> dict:
 
 def _inputs(text: str, images: list[dict] | None) -> list[dict]:
     """Text plus images as MSP TurnInputPart {type: image, base64Data, mediaType} (muse schema, 1.4.x)."""
-    return [_text(text)] + [{"type": "image", "base64Data": b64(i), "mediaType": i["media_type"]} for i in images or []]
+    inline, by_path = split(images)
+    return [_text(with_paths(text, by_path))] + [
+        {"type": "image", "base64Data": b64(i), "mediaType": i["media_type"]} for i in inline]

@@ -14,14 +14,18 @@ import json
 import os
 import threading
 
-from .coordination import agent_env, brief, mcp_server
-from .images import NoImages, b64
+from . import commands, hermes_commands, questions
+from .board_api import OPS
+from .coordination import agent_env, brief, dropped_keys, mcp_server
+from .images import attached, b64, split, with_paths
 from .registry import argv
 from .run import Run
 from .stdio_rpc import StdioRpc
 
 TICKS_PER_USD = 1e10  # Grok reports cost in ticks
 EDIT_KINDS = {"edit", "delete", "move"}
+# ModStage's own board tools only touch the board, so agy need not ask for them (Codex is told the same at its start)
+BOARD_TOOLS = {f"modstage.stage_{op}" for op in OPS}
 
 
 from .detail import args_detail, clip, diff_blocks
@@ -42,10 +46,34 @@ def _content_text(content) -> str:
 
 
 def _what(raw: dict) -> str:
-    for key in ("command", "cmd", "path", "file_path", "filePath", "query", "pattern", "url"):
-        if raw.get(key):
-            return str(raw[key])
+    low = {str(k).lower(): v for k, v in raw.items()}  # agy writes CommandLine, AbsolutePath, TargetFile
+    for key in ("command", "cmd", "commandline", "path", "file_path", "filepath", "targetfile", "absolutepath", "query", "pattern", "url"):
+        if low.get(key):
+            return str(low[key])
+    if low.get("servername") and low.get("toolname"):  # agy calls a tool server's tool
+        return f"{low['servername']}.{low['toolname']}"
     return _short(raw, 160)
+
+
+def ask_elicitation(run: Run, params: dict, reply) -> None:
+    """One elicitation (MCP's form or url mode) in the inbox. reply(action, content) goes back to the asker."""
+    message = str(params.get("message") or "The agent asks for something")
+    if params.get("mode") == "url" or params.get("url"):
+        url = str(params.get("url") or "")
+        if not url.startswith("https://"):
+            run.add("warning", f"asked to open {_short(url, 200)}; refused (not https)")
+            reply("decline")
+            return
+        run.request_question(message, [questions._q("done", f"Open this page yourself, finish there, then say so: {url}",
+                                                    "Page", [questions._opt("Done")])],
+                             lambda got: reply("accept" if got else "cancel"))
+        return
+    schema = params.get("requestedSchema") if isinstance(params.get("requestedSchema"), dict) else {}
+    fields = questions.from_schema(schema)
+    if not fields:  # nothing to fill in: a plain yes or no
+        run.request_approval("question", message, "", lambda choice: reply("decline" if choice == "deny" else "accept", None if choice == "deny" else {}))
+        return
+    run.request_question(message, fields, lambda got: reply("cancel") if got is None else reply("accept", questions.as_form(fields, got)))
 
 
 class AcpAdapter:
@@ -63,10 +91,13 @@ class AcpAdapter:
         self.turn_said = False  # anything (text, thinking, a tool) reported since the last turn ended
         self.turn_base = dict(input=0, cached=0, output=0, reasoning=0)
         self.spent = {"input": 0, "cached": 0, "output": 0, "reasoning": 0, "cost": 0.0}
-        self.rpc = StdioRpc(argv(run.spec, run.model, run.effort), run.cwd, on_notify=self._notify,
+        self.stderr_tail: list[str] = []
+        self.allowed_for_run: set[tuple[str, str]] = set()
+        auto = list(run.spec.get("auto_args") or []) if run.autonomy == "auto" else []
+        self.rpc = StdioRpc(argv(run.spec, run.model, run.effort) + auto, run.cwd, on_notify=self._notify,
                             on_request=self._request, on_exit=self._exited,
-                            on_stderr=lambda line: None, jsonrpc=True,
-                            env=agent_env(run))
+                            on_stderr=self._stderr, jsonrpc=True,
+                            env=agent_env(run), drop=dropped_keys(run))
 
     # ---- control ----
 
@@ -74,12 +105,11 @@ class AcpAdapter:
         run = self.run
         init = self.rpc.call("initialize", {
             "protocolVersion": 1,
-            "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}, "terminal": False},
+            "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}, "terminal": False,
+                                   "elicitation": {"form": {}, "url": {}}},
             "clientInfo": {"name": "modstage", "version": __version__},
         }, timeout=90)
         self.can_image = bool(((init.get("agentCapabilities") or {}).get("promptCapabilities") or {}).get("image"))
-        if run.start_images and not self.can_image:
-            raise NoImages(self._no_images())
         agent = (init.get("agentInfo") or {}).get("name")
         if agent:
             run.add("status", f"connected to {agent}")
@@ -93,11 +123,8 @@ class AcpAdapter:
         self._context_from(session)
         self._pick_model(session, wanted)
         self._pick_effort(session)
-        self._prompt(f"{brief(run)}\n\nTask:\n{run.prompt}", run.start_images)
-
-    def _no_images(self) -> str:
-        return (f"{self.run.spec.get('name', self.run.engine)} does not accept images: its ACP initialize says "
-                "promptCapabilities.image is false. Describe the image in words, or use an agent that takes images.")
+        # a task that is a slash command goes as typed: nothing may stand before the slash
+        self._prompt(run.prompt if commands.parse(run.prompt) else f"{brief(run)}\n\nTask:\n{run.prompt}", run.start_images)
 
     def _pick_effort(self, session: dict) -> None:
         """Thinking effort for agents that take it as a session setting (OpenCode). Agents with a startup flag
@@ -132,6 +159,9 @@ class AcpAdapter:
             return
         option = next((o for o in session.get("configOptions") or []
                        if o.get("category") == "model" or o.get("id") == "model"), None)
+        listed = {m.get("modelId") for m in (session.get("models") or {}).get("availableModels") or []}
+        if option and wanted in listed and wanted not in {v.get("value") for v in option.get("options") or []}:
+            option = None  # agy: its option takes a model without the effort, `gemini-4-neon-high` is a set_model id
         current = option.get("currentValue") if option else (session.get("models") or {}).get("currentModelId")
         if current == wanted or (current is None and run.spec.get("model_args")):
             run.set(model=wanted)
@@ -148,10 +178,8 @@ class AcpAdapter:
             run.add("warning", f"could not switch to model {wanted} ({exc}); running on {current or 'the CLI default'}")
             run.set(model=current)
 
-    def send(self, text: str, images: list[dict] | None = None) -> str:
-        if images and not self.can_image:
-            raise NoImages(self._no_images())
-        self.run.add("you", text + (f"  [+{len(images)} image(s)]" if images else ""))
+    def send(self, text: str, images: list[dict] | None = None, shown: str = "") -> str:
+        self.run.add("you", (shown or text) + attached(images))
         if self.in_flight:
             # ACP has no mid-turn input, and some agents (Kimi) reject a second session/prompt while one runs,
             # so ModStage holds the message and sends it when the running turn returns
@@ -174,8 +202,9 @@ class AcpAdapter:
     def _prompt(self, text: str, images: list[dict] | None = None) -> None:
         self.in_flight = True
         self.run.set(status="running", activity="thinking", queued=len(self.held))
-        blocks = [{"type": "text", "text": text}] + [
-            {"type": "image", "mimeType": i["media_type"], "data": b64(i)} for i in images or []]
+        inline, by_path = split(images, native=self.can_image)  # Grok's ACP takes no images, but its tools open paths
+        blocks = [{"type": "text", "text": with_paths(text, by_path)}] + [
+            {"type": "image", "mimeType": i["media_type"], "data": b64(i)} for i in inline]
 
         def go():
             try:
@@ -202,7 +231,11 @@ class AcpAdapter:
         self.in_flight = False
         self._flush_thought()
         meta = reply.get("_meta") or {}
-        usage = meta.get("usage") or {}
+        usage = meta.get("usage") or reply.get("usage") or {}
+        if usage and "reasoningTokens" not in usage:  # ACP's own shape (agy): cached tokens counted apart
+            out = usage.get("outputTokens") or 0
+            usage = {**usage, "inputTokens": max(usage.get("inputTokens") or 0, (usage.get("totalTokens") or 0) - out),
+                     "reasoningTokens": usage.get("thoughtTokens") or 0}
         if usage:  # authoritative per-turn totals (Grok); replaces the live per-call estimate
             for key, src in (("input", "inputTokens"), ("cached", "cachedReadTokens"),
                              ("output", "outputTokens"), ("reasoning", "reasoningTokens")):
@@ -265,6 +298,7 @@ class AcpAdapter:
         if kind == "agent_message_chunk":
             self._flush_thought()
             self.message += (update.get("content") or {}).get("text", "")
+            run.add_media_blocks([update.get("content")])
             run.set(partial=self.message, activity="writing")
         elif kind == "agent_thought_chunk":
             self.thought += (update.get("content") or {}).get("text", "")
@@ -280,14 +314,16 @@ class AcpAdapter:
             seen = diff_blocks(update.get("content"))   # some agents send the diff with the call itself
             if seen:
                 self.diffs[update.get("toolCallId", "")] = seen
-            run.add("tool", f"{title} {_short(_what(raw), 600)}".strip(), args_detail(raw, _what(raw)) or None)
-            run.set(activity=f"{title}: {_short(_what(raw), 60)}")
+            what = _what(raw) if raw else ""
+            run.add("tool", title if what in title else f"{title} {_short(what, 600)}", args_detail(raw, _what(raw)) or None)
+            run.set(activity=_short(title, 80) if what in title else f"{title}: {_short(what, 60)}")
         elif kind == "tool_call_update" and update.get("status") in ("completed", "failed"):
             title = self.tools.pop(update.get("toolCallId", ""), "tool")
             out = _content_text(update.get("content"))
             diff = diff_blocks(update.get("content")) or self.diffs.pop(update.get("toolCallId", ""), "")
             self.diffs.pop(update.get("toolCallId", ""), None)
             run.add("result", f"{title} {update['status']}", clip(out) if out else None)
+            run.add_media_blocks(update.get("content"), title)
             if update.get("kind") in EDIT_KINDS or diff:
                 paths = [loc.get("path") for loc in update.get("locations") or [] if loc.get("path")]
                 run.add("edit", _short(update.get("title", title), 200), diff or None)
@@ -296,6 +332,11 @@ class AcpAdapter:
         elif kind == "plan":
             steps = [e.get("content", "") for e in update.get("entries") or []]
             run.add("plan", "  ".join(f"• {s}" for s in steps))
+        elif kind == "available_commands_update":
+            run.commands = [commands.entry(c.get("name", ""), c.get("description"), (c.get("input") or {}).get("hint"))
+                            for c in update.get("availableCommands") or [] if c.get("name")]
+            if run.engine == "hermes":
+                threading.Thread(target=self._more_commands, daemon=True).start()
         elif kind == "usage_update":
             used, size = update.get("used"), update.get("size")
             run.set_usage(context_used=used, context_window=size)
@@ -321,6 +362,9 @@ class AcpAdapter:
         if method in ("fs/write_text_file", "fs/read_text_file"):
             self._fs(msg["id"], method, params)
             return
+        if method in ("elicitation/create", "session/elicitation", "_x.ai/mcp/elicit", "x.ai/mcp/elicit"):
+            self._elicit(msg["id"], params)
+            return
         if method != "session/request_permission":
             self.run.add("warning", f"{self.run.engine} asked {method}; refused")
             self.rpc.answer(msg["id"], error="modstage does not serve this request")
@@ -332,7 +376,13 @@ class AcpAdapter:
         pick = {k: next((o["optionId"] for o in options if o.get("kind") == k), None)
                 for k in ("allow_once", "allow_always", "reject_once", "reject_always")}
 
+        what = _what(raw) if raw else ""
+        # agy offers no "always": the same command again in this run is then remembered here, edits never are
+        key = (str(call.get("kind")), what) if what and not paths and not pick["allow_always"] else None
+
         def answer(choice: str) -> None:
+            if key and choice == "allow_session":
+                self.allowed_for_run.add(key)
             option = {"allow": pick["allow_once"] or pick["allow_always"],
                       "allow_session": pick["allow_always"] or pick["allow_once"]}.get(choice) \
                 or pick["reject_once"] or pick["reject_always"]
@@ -340,11 +390,34 @@ class AcpAdapter:
             self.rpc.answer(msg["id"], {"outcome": outcome})
 
         title = call.get("title") or call.get("kind") or "use a tool"
-        what = _what(raw) if raw else ""
+        if what in BOARD_TOOLS and set(raw) >= {"ServerName", "ToolName"}:
+            answer("allow")
+            return
+        if key in self.allowed_for_run:
+            self.run.add("approval", f"allowed for this run: {_short(title, 200)}")
+            answer("allow")
+            return
         if what and what not in title:  # the card and stage_status show the exact command, not just "bash"
             title = f"{title} `{_short(what, 160)}`"
-        self.run.request_approval(call.get("kind") or "tool", title, _short(what, 600),
+        # the whole request, not only its first line: a harmless-looking name must not hide its arguments
+        self.run.request_approval(call.get("kind") or "tool", title, args_detail(raw, what) or _short(what, 600),
                                   answer, paths)
+
+    def _more_commands(self) -> None:
+        self.run.commands = commands.merge(self.run.commands, hermes_commands.catalog())
+
+    def command(self, name: str, args: str, files: list[dict] | None = None) -> str:
+        """ACP agents read a command from the prompt as typed; a Hermes skill that is switched off is named by its file."""
+        text = hermes_commands.expand(self.run, name, args) if self.run.engine == "hermes" else None
+        return self.send(text or f"/{name} {args}".strip(), files, shown=f"/{name} {args}".strip())
+
+    def _elicit(self, rid, params: dict) -> None:
+        """An agent (or a tool server behind it) asks the person to fill in a form or open a page."""
+        ask_elicitation(self.run, params, lambda action, content=None: self.rpc.answer(
+            rid, {"action": action, **({"content": content} if content is not None else {})}))
+
+    def _stderr(self, line: str) -> None:
+        self.stderr_tail = (self.stderr_tail + [line[:240]])[-4:]
 
     def _confined(self, path: str) -> str | None:
         """The real path when it is inside the run's folder (links resolved, so a planted link cannot lead out)."""
@@ -390,7 +463,8 @@ class AcpAdapter:
         if self.run.adapter is not self:  # replaced by a restart or closed: not this run's news
             return
         if self.run.status in ("starting", "running"):
-            self.run.add("error", f"{self.run.engine} exited with code {code}")
+            said = " | ".join(self.stderr_tail)
+            self.run.add("error", f"{self.run.engine} exited with code {code}" + (f": {said}" if said else ""))
             self.run.set(status="error", error=f"exited {code}", activity="exited")
         elif self.run.status == "idle":
             self.run.set(status="done", activity="closed")

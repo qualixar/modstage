@@ -123,7 +123,7 @@ class AcpDetailTest(unittest.TestCase):
 
 class AntigravityDetailTest(unittest.TestCase):
     def test_edit_shows_what_changed_and_a_result_is_not_cut_at_1500(self):
-        h = Harness("antigravity")
+        h = Harness("antigravity-print")
         self.addCleanup(h.stop)
         step = lambda state, **extra: {"event": "step_update", "step_update": {"step_type": "tool", "state": state, "tool_info": {
             "name": "replace_file_content", "parameters": {"TargetFile": "a.py", "TargetContent": "one", "ReplacementContent": "two"}, **extra}}}

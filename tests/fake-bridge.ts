@@ -4,7 +4,7 @@ import { mock } from 'claude-code/testing'
 // bridge it issues each session a key (POST /sessions), reads the caller from X-ModStage-Session, lists only
 // that session's runs and answers 404 for another session's run. Recorded calls carry the caller as `session`.
 
-export type Bridge = { runs: Record<string, any>; decided: any[]; session: string; toasts?: string[]; sent?: any[]; waits?: string[]
+export type Bridge = { standing?: 'ask' | 'auto'; runs: Record<string, any>; decided: any[]; session: string; toasts?: string[]; sent?: any[]; waits?: string[]
   claude?: any[]; held?: any[]; mail?: any[]; down?: boolean; failDecide?: boolean; failSend?: boolean; inboxDown?: boolean; inboxGate?: Promise<unknown>; inboxCalls?: number; clock?: any; decideFault?: 'lost-reply' | 'error-after-apply' | 'refused'; started?: any[]; agents?: any[]; calls?: string[]; roster?: any[]; boardAgents?: any[] }
 
 export function fakeBridge(on: any, b: Bridge) {
@@ -29,7 +29,9 @@ export function fakeBridge(on: any, b: Bridge) {
     const reply = (status: number, body: any) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
     const key = String(e.init?.headers?.['X-ModStage-Session'] ?? '')
     const who = key.startsWith('key-') ? key.slice(4) : ''
-    if (parts[0] === 'agents') return reply(200, { agents: b.agents ?? [] })
+    if (parts[0] === 'agents') return reply(200, { agents: b.agents ?? [], default_autonomy: b.standing ?? 'ask' })
+    if (parts[0] === 'settings') return reply(200, { autonomy: (b.standing = JSON.parse(e.init.body).autonomy) })
+    if (parts[0] === 'ui') return reply(200, { url: 'http://127.0.0.1:5555/?k=once' })
     if (parts[0] === 'sessions') {
       const asked = JSON.parse(e.init?.body ?? '{}').session
       return reply(200, { key: `key-${asked}`, peer: `claude-${String(asked).slice(0, 8)}` })
@@ -67,6 +69,7 @@ export function fakeBridge(on: any, b: Bridge) {
       b.waits = [...(b.waits ?? []), url.search]
       return reply(200, { ...run, new_events: [], partial: '', timed_out: false })
     }
+    if (parts[2] === 'commands') return reply(200, { commands: (run.command_list ?? []).filter((c: any) => c.name.includes(url.searchParams.get('search') ?? '')) })
     if (parts[2] === 'decide') {
       if (b.failDecide) return reply(500, { error: 'bridge hiccup' })   // a 5xx: the outcome is unknown to the caller
       const body = JSON.parse(e.init.body)

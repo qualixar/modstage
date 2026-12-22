@@ -126,11 +126,13 @@ def main() -> int:
         "approval reaches the code that asks the pane to scroll to the `inbox` key, and the arguments it asks with. "
         "Whether the desktop app then shows the card is checked only by looking at the real panel.",
         "- Images: the fakes prove each protocol's shape (Codex localImage path, Muse image part with base64Data, ACP image "
-        "block) and the per-agent capability as each CLI's own initialize reported it on 16 Oct 2026. No real CLI has yet "
-        "been handed an image through ModStage.",
+        "block) and the per-agent capability as each CLI's own initialize reported it on 16 Oct 2026. Codex is "
+        "the only real CLI handed an image through ModStage so far.",
+        "- Media agents make: seen live on 22 Dec 2026 for Codex (image) and Muse Studio (image, then a 4 s video as a "
+        "follow-up). Grok's media tools are listed in its ModStage session but were not run: its plan balance was empty.",
         "- Queued messages: for ACP agents 'Interrupt and send now' sends session/cancel and the queued prompt runs next; "
         "the fakes show the cancel and the count, not that every ACP CLI starts the queued prompt after a cancel.",
-        "- Long turns: Antigravity's stream carries step events but no thinking text. What agy did during the ~6 quiet "
+        "- Long turns: the print mode of an older agy carries step events but no thinking text. What agy did during the ~6 quiet "
         "minutes of one demo run is still unknown; the panel now shows 'no new output for Nm, still running' instead "
         "of looking frozen.",
         "- Resume: Grok, Kimi, Qwen Code, OpenCode and Hermes advertise ACP loadSession, so a native resume is possible; ModStage "
@@ -147,7 +149,7 @@ def main() -> int:
         "- In the desktop panel: the band's \"needs you\" button opens the panel with the card at the top, and each Claude "
         "session lists only the runs it started.",
         "- Codex takes a PNG through `images` and describes it.",
-        "- Antigravity in ask mode ends a turn that needed a command as `blocked: refused …`, with the refusal in the feed.",
+        "- Antigravity's print mode (agy without `acp`) ends an ask turn that needed a command as `blocked: refused …`.",
         "- Muse lists its models through `model/list`; OpenCode switches model through its ACP config option; Hermes through ACP session/set_model.",
         "- Kimi: a message sent mid-turn shows \"1 queued\"; \"Interrupt and send now\" ends the turn and the held message "
         "runs next. This needed three fixes found live: `kimi -m X acp` ignores the flag (ModStage now sets the model through "
@@ -162,7 +164,7 @@ def main() -> int:
         "",
         "## Why some rows read the way they do",
         "",
-        "- **Antigravity approvals are n/a**: probed on agy 1.4.0 in stream-json print mode without the skip-permissions "
+        "- **Antigravity asks through `agy acp`** (seen live on 1.6.1, 22 Dec 2026: a denied command did not run). What follows is the fallback for an older agy: probed on agy 1.4.0 in stream-json print mode without the skip-permissions "
         "flag. A command that needs permission is auto-denied, the turn ends with `result.denied_actions`, and stderr says "
         "headless mode cannot prompt. There is no stream-json input that answers a permission, so ModStage shows the refusal "
         "and says so before Start. Ask runs are made read-only rather than dead ends: each one gets a ModStage-owned agy "
