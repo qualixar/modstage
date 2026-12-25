@@ -44,6 +44,9 @@ def dropped_keys(run) -> tuple[str, ...]:
     return tuple(k for k in OWN_KEYS.get(vendor, ()) if os.environ.get(k))
 
 
+AGY_DEFAULT_AUTO_COMPACT = "85%"
+
+
 def agent_env(run) -> dict[str, str]:
     """Environment for the agent process and its ModStage tools: identity is the run's own token.
     Only MODSTAGE_* variables: this env is the agent's own, so it must not touch the agent's Python
@@ -51,6 +54,15 @@ def agent_env(run) -> dict[str, str]:
     Python that ModStage starts itself lives in mcp_server / safe_python."""
     return {"MODSTAGE_RUN_TOKEN": run.board_token, "MODSTAGE_RUN_ID": run.id,
             "MODSTAGE_URL": f"http://127.0.0.1:{os.environ.get('MODSTAGE_PORT', '47321')}"}
+
+
+def antigravity_env(run) -> dict[str, str]:
+    """Antigravity-only CLI process override: unlocks Gemini 4's 1M raw window up to 85% (~891K)
+    in `agy acp` / headless `agy` subagents when the user has not set their own override.
+    Returns {} for Muse, Codex, Claude, Grok, Hermes, and every other engine."""
+    if getattr(run, "engine", "") != "antigravity":
+        return {}
+    return {"AGY_CLI_AUTO_COMPACT_OVERRIDE": os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE") or AGY_DEFAULT_AUTO_COMPACT}
 
 
 # Start a modstage module so the working folder (an agent's repository) can never shadow a standard-library

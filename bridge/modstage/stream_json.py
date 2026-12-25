@@ -23,7 +23,7 @@ import subprocess
 import threading
 import time
 
-from .coordination import agent_env, brief, dropped_keys
+from .coordination import agent_env, antigravity_env, brief, dropped_keys
 from . import agy_project
 from .images import attached, with_paths
 from .registry import AGY_RESTART, HOME, argv
@@ -81,7 +81,7 @@ class StreamJsonAdapter:
         self.proc = subprocess.Popen(cmd, cwd=run.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True, bufsize=1,
                                      env={**{k: v for k, v in os.environ.items() if k not in dropped_keys(run)},
-                                          "NO_COLOR": "1", **agent_env(run)})
+                                          "NO_COLOR": "1", **agent_env(run), **antigravity_env(run)})
         self._write = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._drain_err, daemon=True).start()

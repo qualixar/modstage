@@ -2480,6 +2480,113 @@ class Ep4ExtensionTests(unittest.TestCase):
                 self.assertEqual(snap_doc["telemetry"]["scope"]["label"], "Documents")
                 self.assertEqual([r["id"] for r in snap_doc["scoped_runs"]], ["r4"])
 
+    def test_antigravity_modstage_1m_override_and_helium(self):
+        from modstage import acp, antigravity_telemetry, coordination, registry, run
+
+        agy_spec = dict(next(a for a in registry.BUILTIN if a["id"] == "antigravity"))
+        muse_spec = dict(next(a for a in registry.BUILTIN if a["id"] == "muse"))
+        codex_spec = dict(next(a for a in registry.BUILTIN if a["id"] == "codex"))
+        grok_spec = dict(next(a for a in registry.BUILTIN if a["id"] == "grok"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_runs_dir = run.RUNS_DIR
+            run.RUNS_DIR = Path(tmp) / "runs"
+            created_runs: list[run.Run] = []
+            def _mk(spec, model=None, label="t"):
+                r = run.Run(spec, "test", tmp, model, label)
+                created_runs.append(r)
+                return r
+            try:
+                r_agy = _mk(agy_spec, "gemini-helium-high", "agy-1m")
+                r_muse = _mk(muse_spec, None, "muse-untouched")
+                r_codex = _mk(codex_spec, None, "codex-untouched")
+                r_grok = _mk(grok_spec, None, "grok-untouched")
+
+                # 1) Non-Antigravity engines stay 100% untouched (empty antigravity_env, pure MODSTAGE_* agent_env)
+                with mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("AGY_CLI_AUTO_COMPACT_OVERRIDE", None)
+                    self.assertEqual(coordination.antigravity_env(r_muse), {})
+                    self.assertEqual(coordination.antigravity_env(r_codex), {})
+                    self.assertEqual(coordination.antigravity_env(r_grok), {})
+                    self.assertTrue(all(k.startswith("MODSTAGE_") for k in coordination.agent_env(r_agy)))
+
+                    # Antigravity gets 85% default auto-compaction override out of the box
+                    self.assertEqual(coordination.antigravity_env(r_agy), {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "85%"})
+
+                # Explicit user override in environment still wins
+                with mock.patch.dict(os.environ, {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "80%"}, clear=False):
+                    self.assertEqual(coordination.antigravity_env(r_agy), {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "80%"})
+
+                # 2) AcpAdapter passes AGY_CLI_AUTO_COMPACT_OVERRIDE ONLY for Antigravity, never for Grok,
+                #    and seeds 1,048,576 (1M) for Carbon, Neon, and Helium when session/new omits _meta.
+                captured_envs: dict[str, dict] = {}
+
+                class _FakeRpc:
+                    def __init__(self, argv, cwd, **kw):
+                        captured_envs[str(argv[0])] = dict(kw.get("env") or {})
+
+                    def call(self, method, params, timeout=90):
+                        if method == "initialize":
+                            return {"agentInfo": {"name": "fake"}}
+                        if method == "session/new":
+                            return {
+                                "sessionId": "sid-1",
+                                "models": {
+                                    "currentModelId": "gemini-4-neon-high",
+                                    "availableModels": [
+                                        {"modelId": "gemini-4-carbon-high", "_meta": None},
+                                        {"modelId": "gemini-4-neon-high", "_meta": None},
+                                        {"modelId": "gemini-helium-high", "_meta": None},
+                                        {"modelId": "claude-opus-5-5-high", "_meta": None},
+                                    ],
+                                },
+                            }
+                        return {}
+
+                    def notify(self, *a, **k):
+                        pass
+
+                    def close(self):
+                        pass
+
+                with mock.patch.dict(os.environ, {}, clear=False), \
+                     mock.patch.object(acp, "StdioRpc", _FakeRpc), \
+                     mock.patch.object(acp.AcpAdapter, "_prompt"):
+                    os.environ.pop("AGY_CLI_AUTO_COMPACT_OVERRIDE", None)
+                    ad_agy = acp.AcpAdapter(r_agy)
+                    ad_agy.start()
+                    self.assertEqual(captured_envs["agy"].get("AGY_CLI_AUTO_COMPACT_OVERRIDE"), "85%")
+                    self.assertEqual(r_agy.usage["context_window"], 1_048_576)
+
+                    # Switching to Claude inside Antigravity ACP seeds 200_000
+                    r_agy_cl = _mk(agy_spec, "claude-opus-5-5-high", "agy-cl")
+                    ad_agy_cl = acp.AcpAdapter(r_agy_cl)
+                    ad_agy_cl.start()
+                    self.assertEqual(r_agy_cl.usage["context_window"], 200_000)
+
+                    # Non-Antigravity ACP engine (Grok) never receives AGY_CLI_AUTO_COMPACT_OVERRIDE or fake 1M seed
+                    ad_grok = acp.AcpAdapter(r_grok)
+                    self.assertNotIn("AGY_CLI_AUTO_COMPACT_OVERRIDE", captured_envs["grok"])
+                    self.assertIsNone(r_grok.usage["context_window"])
+
+                # 3) antigravity_telemetry supports Gemini Helium + Carbon/Neon+Helium Orchestrator pairs + CLI 1M transcripts
+                self.assertEqual(antigravity_telemetry._context_window_for("gemini-helium-xhigh"), 512_000)
+                self.assertTrue(antigravity_telemetry._is_orch_pair("gemini-4-neon-high", "gemini-helium-high"))
+                self.assertTrue(antigravity_telemetry._is_orch_pair("gemini-4-carbon-high", "gemini-helium-xhigh"))
+                cli_tpath = Path(tmp) / "antigravity-cli" / "brain" / "c1" / ".system_generated" / "logs" / "transcript.jsonl"
+                cli_tpath.parent.mkdir(parents=True, exist_ok=True)
+                cli_tpath.write_text(
+                    json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-helium-high", "input_tokens": 20_000, "cache_read_tokens": 80_000, "output_tokens": 1_000}) + "\n",
+                    encoding="utf-8",
+                )
+                antigravity_telemetry._TRANSCRIPT_CACHE.clear()
+                res_cli = antigravity_telemetry._parse_transcript(cli_tpath)
+                self.assertEqual(res_cli["context_window"], 1_048_576)
+            finally:
+                for cr in created_runs:
+                    cr.close_log()
+                run.RUNS_DIR = old_runs_dir
+
 
 if __name__ == "__main__":
     unittest.main()

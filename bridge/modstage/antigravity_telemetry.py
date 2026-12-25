@@ -44,25 +44,27 @@ def _parse_iso_ts(val: str | None) -> float:
         return 0.0
 
 
-def _context_window_for(model: str) -> int | None:
+def _context_window_for(model: str, cli_surface: bool = False) -> int | None:
     m = (model or "").lower()
-    if "hydrogen" in m or "carbon" in m or "[1m]" in m:
-        return 1_000_000
-    if "neon" in m:
-        return 512_000
     if "claude" in m:
         return 200_000
+    if cli_surface and any(k in m for k in ("hydrogen", "helium", "neon", "carbon", "argon", "[1m]")):
+        return 1_048_576
+    if "hydrogen" in m or "carbon" in m or "[1m]" in m:
+        return 1_000_000
+    if "neon" in m or "helium" in m:
+        return 512_000
     return None
 
 
 def _is_orch_pair(m1: str, m2: str) -> bool:
-    """True when m1 and m2 form a known Antigravity planner+executor Orchestrator pair (neon/carbon + hydrogen)."""
+    """True when m1 and m2 form a known Antigravity planner+executor Orchestrator pair (neon/carbon + hydrogen/helium)."""
     a = (m1 or "").lower()
     b = (m2 or "").lower()
     if not a or not b or a == b:
         return False
-    a_exec = "hydrogen" in a
-    b_exec = "hydrogen" in b
+    a_exec = ("hydrogen" in a) or ("helium" in a)
+    b_exec = ("hydrogen" in b) or ("helium" in b)
     a_plan = ("neon" in a) or ("carbon" in a)
     b_plan = ("neon" in b) or ("carbon" in b)
     return (a_exec and b_plan) or (b_exec and a_plan)
@@ -70,7 +72,7 @@ def _is_orch_pair(m1: str, m2: str) -> bool:
 
 def _is_orch_capable(model: str) -> bool:
     m = (model or "").lower()
-    return ("hydrogen" in m) or ("neon" in m) or ("carbon" in m)
+    return ("hydrogen" in m) or ("helium" in m) or ("neon" in m) or ("carbon" in m)
 
 
 def _decode_ws_uri(uri: str) -> str:
@@ -186,6 +188,7 @@ def _parse_transcript(path: Path) -> dict:
     except OSError:
         return empty
     key = str(path)
+    is_cli_surface = "/antigravity-cli/" in path.as_posix()
     with _CACHE_LOCK:
         cached = _TRANSCRIPT_CACHE.get(key)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
@@ -290,7 +293,7 @@ def _parse_transcript(path: Path) -> dict:
                         "cache_read": 0,
                         "output": 0,
                         "last_context_used": 0,
-                        "context_window": _context_window_for(raw_model),
+                        "context_window": _context_window_for(raw_model, cli_surface=is_cli_surface),
                     }
                     by_model[raw_model] = row
                 row["calls"] += 1
@@ -330,9 +333,13 @@ def _parse_transcript(path: Path) -> dict:
         last_ctx_used = last_checkpoint_out
     else:
         last_ctx_used = last_tot_in + last_out
-    last_ctx_win = _context_window_for(last_real_model)
+    last_ctx_win = _context_window_for(last_real_model, cli_surface=is_cli_surface)
 
-    known_active = [(m, _context_window_for(m)) for m in active_models if _context_window_for(m) is not None]
+    known_active = [
+        (m, _context_window_for(m, cli_surface=is_cli_surface))
+        for m in active_models
+        if _context_window_for(m, cli_surface=is_cli_surface) is not None
+    ]
     if known_active:
         bn_model, bn_win = min(known_active, key=lambda pair: (pair[1], pair[0]))
     else:

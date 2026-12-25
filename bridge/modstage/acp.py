@@ -17,7 +17,7 @@ import time
 
 from . import commands, hermes_commands, questions
 from .board_api import OPS
-from .coordination import agent_env, brief, dropped_keys, mcp_server
+from .coordination import agent_env, antigravity_env, brief, dropped_keys, mcp_server
 from .images import attached, b64, split, with_paths
 from .registry import argv
 from .run import Run
@@ -31,6 +31,18 @@ BOARD_TOOLS = {f"modstage.stage_{op}" for op in OPS}
 
 
 from .detail import args_detail, clip, diff_blocks
+
+
+def _agy_acp_window(model_id: str | None) -> int | None:
+    """Seed raw context window for `agy acp` models before the first live `usage_update` arrives."""
+    m = (model_id or "").lower()
+    if not m:
+        return None
+    if "claude" in m or "sonnet" in m or "opus" in m:
+        return 200_000
+    if any(k in m for k in ("gemini", "carbon", "neon", "helium", "hydrogen", "argon", "orchestrator")):
+        return 1_048_576
+    return None
 
 
 def _short(value, limit: int = 300) -> str:
@@ -99,7 +111,7 @@ class AcpAdapter:
         self.rpc = StdioRpc(argv(run.spec, run.model, run.effort) + auto, run.cwd, on_notify=self._notify,
                             on_request=self._request, on_exit=self._exited,
                             on_stderr=self._stderr, jsonrpc=True,
-                            env=agent_env(run), drop=dropped_keys(run))
+                            env={**agent_env(run), **antigravity_env(run)}, drop=dropped_keys(run))
 
     # ---- control ----
 
@@ -167,6 +179,10 @@ class AcpAdapter:
         current = option.get("currentValue") if option else (session.get("models") or {}).get("currentModelId")
         if current == wanted or (current is None and run.spec.get("model_args")):
             run.set(model=wanted)
+            if run.engine == "antigravity":
+                seeded = _agy_acp_window(wanted)
+                if seeded:
+                    run.set_usage(context_window=seeded)
             return
         try:
             if option:
@@ -175,6 +191,10 @@ class AcpAdapter:
             else:
                 self.rpc.call("session/set_model", {"sessionId": self.session_id, "modelId": wanted}, timeout=30)
             run.set(model=wanted)
+            if run.engine == "antigravity":
+                seeded = _agy_acp_window(wanted)
+                if seeded:
+                    run.set_usage(context_window=seeded)
             run.add("status", f"model set to {wanted}" + (f" (the CLI had started on {current})" if current else ""))
         except Exception as exc:
             run.add("warning", f"could not switch to model {wanted} ({exc}); running on {current or 'the CLI default'}")
@@ -293,6 +313,8 @@ class AcpAdapter:
         for model in models.get("availableModels") or []:
             if model.get("modelId") == current:
                 window = (model.get("_meta") or {}).get("totalContextTokens")
+                if window is None and self.run.engine == "antigravity":
+                    window = _agy_acp_window(current)
                 self.run.set_usage(context_window=window)
                 self.run.set(model=current)
 

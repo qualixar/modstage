@@ -2,6 +2,16 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.2.3 - 2026-12-25
+
+### Changed
+
+- **Antigravity subagents use 85% (~891K) of Gemini 4's 1M context window by default.** Without `AGY_CLI_AUTO_COMPACT_OVERRIDE`, `agy acp` and headless `agy` compact Gemini Carbon, Neon, Helium and Hydrogen at Google's 512K server ceiling even while reporting a 1,048,576-token window. ModStage now passes `AGY_CLI_AUTO_COMPACT_OVERRIDE=85%` to Antigravity runs when you have not set your own override in the environment. Muse, Codex, Claude, Grok, Hermes, Qoder, Kimi, Qwen Code and OpenCode are untouched.
+
+### Fixed
+
+- **Antigravity ACP runs show their context window from the start, and telemetry recognises Gemini Helium.** `agy acp` omits `totalContextTokens` on `session/new` before the first turn, leaving `context_window` empty until a turn ran. ModStage now seeds 1,048,576 tokens for Gemini models and 200,000 for Claude models inside Antigravity at session start, and updates Antigravity host and CLI telemetry to recognise Gemini Helium and Neon/Carbon + Helium Orchestrator pairs.
+
 ## 0.2.2 - 2026-12-22
 
 ### Fixed
