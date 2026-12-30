@@ -303,6 +303,8 @@ Create `~/.modstage/agents.json`:
 | `MODSTAGE_SLM_MESH` | `1` | set `0` to turn off the SuperLocalMemory mirror |
 | `MODSTAGE_NO_CLIENT` | unset | `1` uses the plain, non-animated panel |
 
+An idle agent gives its memory back. A quiet Codex agent is closed after 10 minutes and reopens its own saved thread when you message it. Other agents can only be restarted with a short recap of the run, so they are closed after an hour. The run stays in the panel either way. An agent still using the processor, or with a command running, is left alone. To change the time, set `idle_close_min` in `~/.modstage/settings.json` (Codex waits that many minutes, others six times as long; `0` turns it off). Not available on Windows yet.
+
 ## Develop and test
 
 ```bash

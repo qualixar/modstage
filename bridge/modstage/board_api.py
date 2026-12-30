@@ -134,5 +134,5 @@ def _notify(sender: Run, to: str, body: str, wake_idle: bool, wake: Callable[[Ru
                and (to == "all" or r.id == to)]
     for target in targets:
         target.add("inbox", f"from {sender.engine} {sender.id}: {body[:200]}")
-        if wake_idle and target.status == "idle" and target.adapter is not None:
+        if wake_idle and target.status == "idle" and (target.adapter is not None or target.parked):
             wake(target)

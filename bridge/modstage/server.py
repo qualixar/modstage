@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, board_api, commands, history, media, registry, settings, telemetry_service, ui_host
+from . import __version__, board_api, commands, history, idle, media, registry, settings, telemetry_service, ui_host
 from .board import all_boards, board_for
 from .claims import BOARD
 from .run import RUNS, Run
@@ -136,7 +136,7 @@ ENDED = ("done", "error")
 def _ended(run: Run) -> bool:
     """True when nothing is left to talk to: the run ended, or its agent process has exited
     (Antigravity stops its process to interrupt)."""
-    if run.status in ENDED:
+    if run.status in ENDED or run.parked:
         return True
     adapter = run.adapter
     if getattr(adapter, "reusable_between_turns", False) and not getattr(adapter, "closed", False):
@@ -155,16 +155,20 @@ def revive(run: Run, text: str, echo: bool = True, files: list[dict] | None = No
             old.close()
         except Exception:
             pass
-    run.prompt = (f"You are picking up an earlier session in this folder that ended. What happened so far:\n"
-                  f"{run.recap()}\n\nNew message from the user:\n{text}")
+    pickup = run.pickup(text)  # taken before the message is echoed, so it is not in the recap twice
+    run.resume_id = run.session_id if run.spec.get("protocol") == "codex-app-server" else None
+    run.fallback_prompt = pickup if run.resume_id else ""
+    run.prompt = text if run.resume_id else pickup
+    run.parked = False
     run.start_images = list(files or [])
     if echo:
         run.add("you", text)
-    run.add("status", "the agent had stopped: started it again with a recap of this run")
+    how = "reopening its saved thread" if run.resume_id else "started it again with a recap of this run"
+    run.add("status", f"the agent had stopped: {how}")
     run.set(status="starting", activity="restarting", error=None)
     BOARD.register(run)
     _boot(run)
-    return "the agent had stopped; restarted it with a recap of this run"
+    return f"the agent had stopped; restarted it ({'same thread' if run.resume_id else 'with a recap of this run'})"
 
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
@@ -321,10 +325,12 @@ def close_run(run: Run) -> None:
     run.closed = True
     adapter, run.adapter = run.adapter, None  # its exit callback now sees it is no longer the run's
     if adapter is not None:
+        noted = idle.helpers(adapter, idle.table()) if idle.process_of(adapter) else {}
         try:
             adapter.close()
         except Exception:
             pass
+        idle.end_leftovers(noted)
     if run.status not in ENDED:
         run.set(status="done", activity="closed")
     RUNS.pop(run.id, None)
@@ -614,31 +620,34 @@ class Handler(BaseHTTPRequestHandler):
                     return self._reply(200, {"ok": f"this run is on {run.autonomy}"})
                 if parts[2] == "decide":
                     return self._reply(*decide(run, body, owner))
-                text = str(body.get("text", "")).strip()
-                if parts[2] == "send" and not text:
-                    return self._reply(400, {"error": "message is empty"})
-                if parts[2] == "send" and (refusal := send_refusal(run)):
-                    return self._reply(409, {"error": refusal})
-                command = commands.parse(text) if parts[2] == "send" else None
-                if command and (no := commands.refusal(command[0])):
-                    return self._reply(400, {"error": no})
-                if parts[2] == "send" and _ended(run):
-                    return self._reply(200, {"ok": revive(run, text, files=files_from(body))})
-                if run.adapter is None:
-                    return self._reply(409, {"error": "the agent is still starting; try again in a moment"})
-                if parts[2] == "send":
-                    pics = files_from(body)
-                    ok = run_command(run, command, text, pics) if command else (
-                        run.adapter.send(with_digest(run, text), images=pics) if pics else run.adapter.send(with_digest(run, text)))
-                    if body.get("now") and run.queued:
-                        ok += "; " + send_now(run)
-                    return self._reply(200, {"ok": ok})
-                if parts[2] == "jump":
-                    return self._reply(200, {"ok": send_now(run)})
-                if parts[2] == "interrupt":
-                    if run.status not in ("starting", "running"):
-                        return self._reply(200, {"ok": "nothing to interrupt: the run is not working"})
-                    return self._reply(200, {"ok": run.adapter.interrupt()})
+                with run.gate:
+                    text = str(body.get("text", "")).strip()
+                    if parts[2] == "send" and not text:
+                        return self._reply(400, {"error": "message is empty"})
+                    if parts[2] == "send" and (refusal := send_refusal(run)):
+                        return self._reply(409, {"error": refusal})
+                    command = commands.parse(text) if parts[2] == "send" else None
+                    if command and (no := commands.refusal(command[0])):
+                        return self._reply(400, {"error": no})
+                    if parts[2] == "send" and _ended(run):
+                        return self._reply(200, {"ok": revive(run, text, files=files_from(body))})
+                    if run.parked and parts[2] in ("jump", "interrupt"):
+                        return self._reply(200, {"ok": "nothing running: this agent is resting"})
+                    if run.adapter is None:
+                        return self._reply(409, {"error": "the agent is still starting; try again in a moment"})
+                    if parts[2] == "send":
+                        pics = files_from(body)
+                        ok = run_command(run, command, text, pics) if command else (
+                            run.adapter.send(with_digest(run, text), images=pics) if pics else run.adapter.send(with_digest(run, text)))
+                        if body.get("now") and run.queued:
+                            ok += "; " + send_now(run)
+                        return self._reply(200, {"ok": ok})
+                    if parts[2] == "jump":
+                        return self._reply(200, {"ok": send_now(run)})
+                    if parts[2] == "interrupt":
+                        if run.status not in ("starting", "running"):
+                            return self._reply(200, {"ok": "nothing to interrupt: the run is not working"})
+                        return self._reply(200, {"ok": run.adapter.interrupt()})
             elif len(parts) == 3 and parts[0] == "runs":
                 return  # _own_run replied
             self._reply(404, {"error": "not found"})
@@ -664,8 +673,13 @@ def with_digest(run: Run, text: str) -> str:
 
 def wake(run: Run) -> None:
     """Start a turn for an idle run that received a message meant to wake it."""
+    said = "You have new messages from other agents above. Act on them if they concern your task."
     try:
-        run.adapter.send(with_digest(run, "You have new messages from other agents above. Act on them if they concern your task."))
+        with run.gate:
+            if run.parked:
+                revive(run, with_digest(run, said), echo=False)
+            else:
+                run.adapter.send(with_digest(run, said))
     except Exception as exc:
         run.add("warning", f"could not wake this run: {exc}")
 
@@ -728,6 +742,8 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _on_term)
     history.mark_orphans_done(HOME)
     threading.Thread(target=_keeper, daemon=True).start()
+    threading.Thread(target=idle.watch, args=(lambda: list(RUNS.values()), lambda: settings.load()["idle_close_min"]),
+                     daemon=True).start()
     threading.Thread(target=MESH.enable, daemon=True).start()
     registry.prefetch_models()
     Handler.token = _token()

@@ -1132,7 +1132,7 @@ export const register: Register = on => {
     })
     await $.tool.register({
       name: 'stage_close', isDeferred: false,
-      description: 'End a ModStage run and its agent process.',
+      description: 'End a ModStage run and its agent process. Close a run once you have its answer and will not follow up. (A run left idle has its process closed to free memory (Codex after 10 minutes by default, others after an hour); a later stage_send restarts it.)',
       inputSchema: { type: 'object', required: ['run_id'], properties: { run_id: runId } },
     })
     await $.tool.register({

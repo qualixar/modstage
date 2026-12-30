@@ -930,7 +930,7 @@ def _tools() -> list[dict]:
         },
         {
             "name": "stage_close",
-            "description": "Close a run and release its board leases.",
+            "description": "Close a run and release its board leases. Close a run once you have its answer and will not follow up. (A run left idle has its process closed to free memory (Codex after idle_close_min, 10 by default; others six times longer); a later stage_send restarts it.)",
             "inputSchema": {
                 "type": "object",
                 "properties": {
