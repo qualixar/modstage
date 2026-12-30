@@ -2,6 +2,19 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.2.5 - 2026-12-31
+
+### Fixed
+
+- **A Hermes run no longer leaves a Hermes gateway behind.** Hermes starts a gateway of its own when a run needs one and, with a chat bot configured, keeps it up for good (about 700 MB with its tool servers). When the last Hermes run is closed, or closed for being idle, ModStage now asks Hermes to stop that gateway.
+  - Only a gateway Hermes started by itself during a ModStage run. A gateway you installed or started by hand is never touched.
+  - It is left alone while another program is connected to it, and Hermes refuses to stop it while it has work in hand.
+  - If your chat bot was only answering because a ModStage run had started the gateway, it goes quiet when that run closes. Run `hermes gateway install` to keep the bot always on.
+
+### Upgrading
+
+- A bridge that is already running keeps the old code. After updating, restart it from the panel, or restart your computer.
+
 ## 0.2.4 - 2026-12-31
 
 ### Added

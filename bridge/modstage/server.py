@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, board_api, commands, history, idle, media, registry, settings, telemetry_service, ui_host
+from . import __version__, board_api, commands, hermes_gateway, history, idle, media, registry, settings, telemetry_service, ui_host
 from .board import all_boards, board_for
 from .claims import BOARD
 from .run import RUNS, Run
@@ -111,6 +111,7 @@ def _boot(run: Run) -> None:
         if getattr(run, "closed", False) or run.id not in RUNS:
             return
         try:
+            hermes_gateway.remember(run)
             ad = _adapter(run)
             if getattr(run, "closed", False) or run.id not in RUNS:
                 return
@@ -331,6 +332,7 @@ def close_run(run: Run) -> None:
         except Exception:
             pass
         idle.end_leftovers(noted)
+    hermes_gateway.release(run, list(RUNS.values()))
     if run.status not in ENDED:
         run.set(status="done", activity="closed")
     RUNS.pop(run.id, None)

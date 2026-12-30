@@ -272,7 +272,7 @@ Mods and local MCP bridges run with your user permissions, so here is the full l
 
 - **Reads:** your agent CLIs' output, the folder you give each run, image files you pass to a run, `~/.modstage/`, `~/.claude.json` & `~/.claude/settings.json` (for Claude model catalog/defaults), `claude auth status`, `qodercli status`, and (read-only for Antigravity Host Telemetry) `~/.gemini/antigravity/conversation_summaries.db` plus local `transcript.jsonl` files.
 - **Writes:** `~/.modstage/` (token, run logs, `ui.json`), `/tmp/modstage-mcp-*.json` (`0600` temporary MCP config with the run's board token), and `<folder>/.modstage/` (board, `STATE.md`).
-- **Runs:** the agent CLIs you have plugged in, and the bridge.
+- **Runs:** the agent CLIs you have plugged in, and the bridge. To close idle agents it reads the process list (`ps`, `lsof`), ends tool servers that outlived their agent, and may run `hermes gateway stop` for a gateway Hermes started during a run.
 - **Network:** `127.0.0.1` only (the bridge, standalone `modstage-cli ui`, and SuperLocalMemory's daemon if you run it). Zero external telemetry.
 - **Blocks:** Bash commands that launch an agent CLI for a turn, Bash and Read access to the bridge's token and port, and Claude's Edit and Write calls on files an agent has claimed.
 
@@ -304,6 +304,8 @@ Create `~/.modstage/agents.json`:
 | `MODSTAGE_NO_CLIENT` | unset | `1` uses the plain, non-animated panel |
 
 An idle agent gives its memory back. A quiet Codex agent is closed after 10 minutes and reopens its own saved thread when you message it. Other agents can only be restarted with a short recap of the run, so they are closed after an hour. The run stays in the panel either way. An agent still using the processor, or with a command running, is left alone. To change the time, set `idle_close_min` in `~/.modstage/settings.json` (Codex waits that many minutes, others six times as long; `0` turns it off). Not available on Windows yet.
+
+Hermes can start a gateway of its own for a run. When your last Hermes run closes, ModStage asks Hermes to stop that gateway. It only does this for a gateway Hermes started by itself during a run, with nothing connected to it, and Hermes refuses while it has work in hand. A gateway you installed or started by hand is never touched.
 
 ## Develop and test
 
