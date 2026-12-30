@@ -37,7 +37,7 @@ class AutoSetting(Home):
         with self.assertRaises(ValueError):
             settings.save({"autonomy": "yes"})
         Path(self.home, "settings.json").write_text("{broken")
-        self.assertEqual(settings.load(), {"autonomy": "ask"})
+        self.assertEqual(settings.load()["autonomy"], "ask")
 
     def test_no_tool_a_model_can_call_changes_it(self):
         names = [t["name"] for t in mcp_app._tools() if t.get("_meta") != mcp_app.APP_ONLY]

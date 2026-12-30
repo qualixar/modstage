@@ -92,6 +92,11 @@ class Run:
         self.events: list[dict] = []
         self.seq = 0
         self.adapter = None
+        # an idle run whose process was closed to free memory (idle.py); the next message restarts it
+        self.parked = False
+        self.resume_id: str | None = None  # the CLI's own thread to reopen on that restart, when it can
+        self.fallback_prompt = ""  # the recap to use if that thread cannot be reopened
+        self.gate = threading.Lock()  # one of: a request acting on this run, or parking it
         self._lock = threading.RLock()
         self._changed = threading.Condition(self._lock)
         self._history_base = RUNS_DIR.parent
@@ -411,6 +416,11 @@ class Run:
                      for e in self.events if e["kind"] in ("you", "message")]
         text = "\n".join(lines)
         return text if len(text) <= limit else "…" + text[-limit:]
+
+    def pickup(self, text: str) -> str:
+        """The first message for a fresh process that knows nothing of this run."""
+        return (f"You are picking up an earlier session in this folder that ended. What happened so far:\n"
+                f"{self.recap()}\n\nNew message from the user:\n{text}")
 
     def close_log(self) -> None:
         self._save_history(force=True)

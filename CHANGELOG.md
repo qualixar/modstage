@@ -2,6 +2,25 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.2.4 - 2026-12-31
+
+### Added
+
+- **An idle agent no longer holds its memory.** A finished agent used to stay loaded until you closed it, together with every tool server it had started (about 700 MB for a Codex run with a large tool setup). Now the bridge closes the process of a quiet agent. The run stays in the panel, and your next message starts it again.
+  - Codex is closed after 10 minutes and reopens its own saved thread.
+  - Other agents can only be restarted with a short recap of the run, so they are closed after an hour.
+  - An agent still using the processor, or with a command running, is left alone.
+  - Set `idle_close_min` in `~/.modstage/settings.json` to change the time, or `0` to turn it off.
+
+### Fixed
+
+- **Closing a run takes its helpers with it.** A tool server that outlived its agent is now ended. A process serving a network port is left running, because others may be using it.
+- A turn that Codex starts by itself (while it works on a goal) now shows the run as working.
+
+### Upgrading
+
+- A bridge that is already running keeps the old code. After updating, restart it from the panel, or restart your computer.
+
 ## 0.2.3 - 2026-12-25
 
 ### Changed

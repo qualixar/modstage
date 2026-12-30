@@ -1,6 +1,6 @@
 # ModStage parity matrix
 
-Generated 2026-12-22 by `python3 bridge/tests/parity_matrix.py` from the conformance harness (`bridge/tests/conformance.py`, protocol fakes, zero tokens). Every bridge cell was produced by running its check; a gap is an expected failure, so fixing one fails the suite until the table is updated. The Claude row is read from `hooks/register.tsx`, not run through the fakes.
+Generated 2026-12-31 by `python3 bridge/tests/parity_matrix.py` from the conformance harness (`bridge/tests/conformance.py`, protocol fakes, zero tokens). Every bridge cell was produced by running its check; a gap is an expected failure, so fixing one fails the suite until the table is updated. The Claude row is read from `hooks/register.tsx`, not run through the fakes.
 
 What the fakes prove: ModStage sends and reads each CLI's protocol messages correctly, as we understand the protocol. What they do not prove: that the real CLI still speaks that protocol. That is the job of `scripts/smoke-real-cli.sh` (manual, one agent at a time, tiny prompts).
 
@@ -9,14 +9,14 @@ What the fakes prove: ModStage sends and reads each CLI's protocol messages corr
 | Agent | 1 Start | 1b Pick a model | 1c Pick a thinking effort | 2 Stream text + tools | 2b Long turn looks alive | 2c Tool input and output in full | 2d Edits show what changed | 3 Approval round trip | 4 Steer mid-turn | 4b Queued-message feedback | 5 Interrupt | 6 Resume after exit | 7 Close | 8 Images |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Claude | ✅ works [1] | ✅ works [2] | ➖ n/a [3] | 🟡 degraded [4] | 🟡 degraded [5] | 🟡 degraded [6] | 🟡 degraded [7] | 🟡 degraded [8] | ✅ works [9] | ➖ n/a [10] | ➖ n/a [11] | ✅ works [12] | 🟡 degraded [13] | ➖ n/a [14] |
-| Codex | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | 🟡 degraded [15] | ✅ works | ✅ works | ➖ n/a [16] | ✅ works | 🟡 degraded [17] | ✅ works | ✅ works |
-| Muse | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | 🟡 degraded [18] | ✅ works | ✅ works | ➖ n/a [19] | ✅ works | 🟡 degraded [20] | ✅ works | ✅ works |
-| Grok | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | 🟡 degraded [21] | 🟡 degraded [22] | 🟡 degraded [23] | ✅ works | ✅ works | 🟡 degraded [24] | ✅ works | 🟡 degraded [25] |
-| Antigravity | ✅ works | ✅ works | ➖ n/a [26] | ✅ works | ✅ works | ✅ works | 🟡 degraded [27] | ✅ works | 🟡 degraded [28] | ✅ works | ✅ works | 🟡 degraded [29] | ✅ works | ✅ works |
-| Kimi | ✅ works | ✅ works | 🟡 degraded [30] | ✅ works | ✅ works | ✅ works | 🟡 degraded [31] | ✅ works | 🟡 degraded [32] | ✅ works | ✅ works | 🟡 degraded [33] | ✅ works | ✅ works |
-| Qwen Code | ✅ works | ✅ works | 🟡 degraded [34] | ✅ works | ✅ works | ✅ works | 🟡 degraded [35] | ✅ works | 🟡 degraded [36] | ✅ works | ✅ works | 🟡 degraded [37] | ✅ works | ✅ works |
-| OpenCode | ✅ works | 🟡 degraded [38] | ➖ n/a [39] | ✅ works | ✅ works | ✅ works | 🟡 degraded [40] | ✅ works | 🟡 degraded [41] | ✅ works | ✅ works | 🟡 degraded [42] | ✅ works | ✅ works |
-| Hermes | ✅ works | 🟡 degraded [43] | ➖ n/a [44] | ✅ works | ✅ works | ✅ works | 🟡 degraded [45] | ✅ works | 🟡 degraded [46] | ✅ works | ✅ works | 🟡 degraded [47] | ✅ works | ✅ works |
+| Codex | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | 🟡 degraded [15] | ✅ works | ✅ works | ➖ n/a [16] | ✅ works | ✅ works | ✅ works | ✅ works |
+| Muse | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | 🟡 degraded [17] | ✅ works | ✅ works | ➖ n/a [18] | ✅ works | 🟡 degraded [19] | ✅ works | ✅ works |
+| Grok | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | ✅ works | 🟡 degraded [20] | 🟡 degraded [21] | 🟡 degraded [22] | ✅ works | ✅ works | 🟡 degraded [23] | ✅ works | 🟡 degraded [24] |
+| Antigravity | ✅ works | ✅ works | ➖ n/a [25] | ✅ works | ✅ works | ✅ works | 🟡 degraded [26] | ✅ works | 🟡 degraded [27] | ✅ works | ✅ works | 🟡 degraded [28] | ✅ works | ✅ works |
+| Kimi | ✅ works | ✅ works | 🟡 degraded [29] | ✅ works | ✅ works | ✅ works | 🟡 degraded [30] | ✅ works | 🟡 degraded [31] | ✅ works | ✅ works | 🟡 degraded [32] | ✅ works | ✅ works |
+| Qwen Code | ✅ works | ✅ works | 🟡 degraded [33] | ✅ works | ✅ works | ✅ works | 🟡 degraded [34] | ✅ works | 🟡 degraded [35] | ✅ works | ✅ works | 🟡 degraded [36] | ✅ works | ✅ works |
+| OpenCode | ✅ works | 🟡 degraded [37] | ➖ n/a [38] | ✅ works | ✅ works | ✅ works | 🟡 degraded [39] | ✅ works | 🟡 degraded [40] | ✅ works | ✅ works | 🟡 degraded [41] | ✅ works | ✅ works |
+| Hermes | ✅ works | 🟡 degraded [42] | ➖ n/a [43] | ✅ works | ✅ works | ✅ works | 🟡 degraded [44] | ✅ works | 🟡 degraded [45] | ✅ works | ✅ works | 🟡 degraded [46] | ✅ works | ✅ works |
 
 ## Checked once for every agent
 
@@ -55,37 +55,36 @@ What the fakes prove: ModStage sends and reads each CLI's protocol messages corr
 14. **Claude · 8 Images**: the Agent tool takes text; Claude passes files by path
 15. **Codex · 2d Edits show what changed**: each change's `diff` field from the app-server's fileChange item; the field name is the protocol's as documented, not yet confirmed against the real CLI (run scripts/smoke_real_cli.py)
 16. **Codex · 4b Queued-message feedback**: steers natively; nothing queues
-17. **Codex · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-18. **Muse · 2d Edits show what changed**: built from the edit tool's own arguments (replace old/new text, or the whole new file); an edit tool with another argument shape shows the file name only
-19. **Muse · 4b Queued-message feedback**: steers natively; nothing queues
-20. **Muse · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-21. **Grok · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
-22. **Grok · 3 Approval round trip**: the round trip works, but Grok's own config (permission_mode = always-approve) means it never asks; the launcher says so before Start
-23. **Grok · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
-24. **Grok · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-25. **Grok · 8 Images**: Grok up to 1.0.112 takes no picture inside a message (promptCapabilities.image = false): ModStage names the file's path. Grok 1.0.116 says true and gets the picture itself (read at every start)
-26. **Antigravity · 1c Pick a thinking effort**: agy carries its effort in the model name (Gemini 3.8 Flash High, Medium, Low): pick that model; ModStage refuses an effort for it and says so
-27. **Antigravity · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
-28. **Antigravity · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
-29. **Antigravity · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-30. **Kimi · 1c Pick a thinking effort**: set through ACP when the CLI advertises a thought-level setting; it warns and runs on its own default when it does not. Not yet confirmed which of these CLIs advertise one
-31. **Kimi · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
-32. **Kimi · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
-33. **Kimi · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-34. **Qwen Code · 1c Pick a thinking effort**: set through ACP when the CLI advertises a thought-level setting; it warns and runs on its own default when it does not. Not yet confirmed which of these CLIs advertise one
-35. **Qwen Code · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
-36. **Qwen Code · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
-37. **Qwen Code · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-38. **OpenCode · 1b Pick a model**: `opencode acp` has no model flag: ModStage sets ACP's `model` config option after session/new (verified live: session/set_config_option switched it)
-39. **OpenCode · 1c Pick a thinking effort**: `opencode acp` advertises only `model` and `mode` (checked live): there is no effort setting to apply. ModStage offers none; an effort asked for anyway is refused. Its models do list `variants` for `opencode run`
-40. **OpenCode · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
-41. **OpenCode · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
-42. **OpenCode · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
-43. **Hermes · 1b Pick a model**: `hermes acp` has no model flag: ModStage sets the model with ACP session/set_model from the availableModels that session/new returns (checked live)
-44. **Hermes · 1c Pick a thinking effort**: hermes acp advertises no thinking-effort setting; ModStage offers none and refuses one asked for
-45. **Hermes · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
-46. **Hermes · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
-47. **Hermes · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+17. **Muse · 2d Edits show what changed**: built from the edit tool's own arguments (replace old/new text, or the whole new file); an edit tool with another argument shape shows the file name only
+18. **Muse · 4b Queued-message feedback**: steers natively; nothing queues
+19. **Muse · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+20. **Grok · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
+21. **Grok · 3 Approval round trip**: the round trip works, but Grok's own config (permission_mode = always-approve) means it never asks; the launcher says so before Start
+22. **Grok · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
+23. **Grok · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+24. **Grok · 8 Images**: Grok up to 1.0.112 takes no picture inside a message (promptCapabilities.image = false): ModStage names the file's path. Grok 1.0.116 says true and gets the picture itself (read at every start)
+25. **Antigravity · 1c Pick a thinking effort**: agy carries its effort in the model name (Gemini 3.8 Flash High, Medium, Low): pick that model; ModStage refuses an effort for it and says so
+26. **Antigravity · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
+27. **Antigravity · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
+28. **Antigravity · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+29. **Kimi · 1c Pick a thinking effort**: set through ACP when the CLI advertises a thought-level setting; it warns and runs on its own default when it does not. Not yet confirmed which of these CLIs advertise one
+30. **Kimi · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
+31. **Kimi · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
+32. **Kimi · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+33. **Qwen Code · 1c Pick a thinking effort**: set through ACP when the CLI advertises a thought-level setting; it warns and runs on its own default when it does not. Not yet confirmed which of these CLIs advertise one
+34. **Qwen Code · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
+35. **Qwen Code · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
+36. **Qwen Code · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+37. **OpenCode · 1b Pick a model**: `opencode acp` has no model flag: ModStage sets ACP's `model` config option after session/new (verified live: session/set_config_option switched it)
+38. **OpenCode · 1c Pick a thinking effort**: `opencode acp` advertises only `model` and `mode` (checked live): there is no effort setting to apply. ModStage offers none; an effort asked for anyway is refused. Its models do list `variants` for `opencode run`
+39. **OpenCode · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
+40. **OpenCode · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
+41. **OpenCode · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
+42. **Hermes · 1b Pick a model**: `hermes acp` has no model flag: ModStage sets the model with ACP session/set_model from the availableModels that session/new returns (checked live)
+43. **Hermes · 1c Pick a thinking effort**: hermes acp advertises no thinking-effort setting; ModStage offers none and refuses one asked for
+44. **Hermes · 2d Edits show what changed**: the diff comes from the ACP `diff` block the CLI sends (old and new text); not yet confirmed against each real CLI (run scripts/smoke_real_cli.py)
+45. **Hermes · 4 Steer mid-turn**: CLI has no mid-turn input; the message queues until the turn ends
+46. **Hermes · 6 Resume after exit**: restarts a fresh process with a recap of the run, not the CLI's own session resume
 
 ## What the tests cannot show
 

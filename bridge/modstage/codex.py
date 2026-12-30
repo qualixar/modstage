@@ -77,7 +77,7 @@ class CodexAdapter:
             params["config"]["model_reasoning_effort"] = run.effort   # the same key as ~/.codex/config.toml
         if run.model:
             params["model"] = run.model
-        started = self.rpc.call("thread/start", params)
+        started = self._open_thread(params)
         applied = started.get("reasoningEffort")   # what Codex says it will use: shown, so a wrong one is visible
         if applied:
             run.set(effort=str(applied))
@@ -90,6 +90,19 @@ class CodexAdapter:
             return
         self._start_turn(run.prompt, run.start_images)
         self._load_commands()
+
+    def _open_thread(self, params: dict) -> dict:
+        """A new thread, or the run's saved one when it is coming back from rest."""
+        run, saved = self.run, self.run.resume_id
+        run.resume_id = None
+        if not saved:
+            return self.rpc.call("thread/start", params)
+        try:
+            return self.rpc.call("thread/resume", {**params, "threadId": saved, "excludeTurns": True})
+        except RuntimeError as exc:
+            run.add("warning", f"could not reopen the saved thread ({exc}); started a new one with a recap")
+            run.prompt = run.fallback_prompt or run.prompt
+            return self.rpc.call("thread/start", params)
 
     # ---- slash commands: the app-server has a call for each, it does not read "/compact" as text ----
 
@@ -185,6 +198,8 @@ class CodexAdapter:
         run = self.run
         if method == "turn/started":
             self.turn_id = p.get("turn", {}).get("id", self.turn_id)
+            if run.status == "idle":  # a turn Codex began itself (a goal): the run is working again
+                run.set(status="running", activity="thinking", partial="")
         elif method == "item/started":
             self._item(p.get("item") or {}, done=False)
         elif method == "item/completed":

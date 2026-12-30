@@ -242,7 +242,8 @@ def check_interrupt(t, agent):
 
 
 def check_resume(t, agent):
-    """After the agent process ends, a message restarts it with a recap (server.revive)."""
+    """After the agent process ends, a message restarts it (server.revive): Codex on its saved thread, the
+    others with a recap."""
     def body(h):
         h.started()
         h.say("first answer")
@@ -252,7 +253,11 @@ def check_resume(t, agent):
         with mock.patch.object(server, "_boot", lambda run: None):
             note = server.revive(h.run, "carry on")
         t.assertIn("restarted", note)
-        t.assertIn("first answer", h.run.prompt)
+        if h.protocol == "codex-app-server":
+            t.assertEqual((h.run.resume_id, h.run.prompt), (h.run.session_id, "carry on"))
+            t.assertIn("first answer", h.run.fallback_prompt)
+        else:
+            t.assertIn("first answer", h.run.prompt)
     _with(agent, body)
 
 
@@ -325,7 +330,7 @@ DEGRADED = {
                          "against each real CLI (run scripts/smoke_real_cli.py)" for a in ("grok", "antigravity", "kimi", "qwen", "opencode", "hermes")},
     ("muse", "edit_diff"): "built from the edit tool's own arguments (replace old/new text, or the whole new file); an edit "
                            "tool with another argument shape shows the file name only",
-    **{(a, "resume"): "restarts a fresh process with a recap of the run, not the CLI's own session resume" for a in BRIDGE_AGENTS},
+    **{(a, "resume"): "restarts a fresh process with a recap of the run, not the CLI's own session resume" for a in BRIDGE_AGENTS if a != "codex"},
 }
 NA = {
     **{(a, "queued"): "steers natively; nothing queues" for a in NATIVE_STEER},
