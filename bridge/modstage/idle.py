@@ -14,7 +14,7 @@ import subprocess
 import time
 from typing import Callable
 
-from .run import LIVE, Run
+from .run import LIVE, RUNS, Run
 
 BUSY_CPU = 10.0  # percent over the whole family: a quiet agent sits near 0, a render or a build far above
 SHELLS = ("sh", "bash", "zsh", "dash", "fish")
@@ -145,6 +145,8 @@ def park(run: Run, now: float, minutes: int, rows: Table) -> bool:
     except Exception as exc:
         run.add("warning", f"could not close the idle agent cleanly: {exc}")
     end_leftovers(noted)
+    from . import hermes_gateway  # it reads this module's process table, so it is imported here
+    hermes_gateway.release(run, list(RUNS.values()))
     if run.parked:  # a message may have restarted it while the old process was closing
         run.add("status", f"idle for {wait_minutes(run, minutes)} min: closed the agent to free memory. "
                           "Send a message to pick it up again")
