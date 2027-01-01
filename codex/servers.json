@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "modstage": {
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "exec bash \"${MODSTAGE_HOME:-$HOME/.modstage}/app/antigravity/bin/modstage-mcp-app\""
+      ],
+      "env": {
+        "MODSTAGE_HOST": "codex"
+      },
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 3600
+    }
+  }
+}

@@ -39,7 +39,8 @@ def asks_person(spec: dict) -> bool:
 class Run:
     def __init__(self, spec: dict, prompt: str, cwd: str, model: str | None, label: str | None,
                  autonomy: str = "ask", owns: list[str] | None = None, owner: str = "", effort: str = "",
-                 host_session_id: str = "", owner_surface: str | None = None, owner_hash: str = ""):
+                 host_session_id: str = "", owner_surface: str | None = None, owner_hash: str = "",
+                 setup: str = "full", tools: list[str] | None = None):
         self.id = uuid.uuid4().hex[:8]
         self.engine = spec["id"]
         self.spec = spec
@@ -51,6 +52,9 @@ class Run:
         self.label = label or prompt.strip().splitlines()[0][:80]
         self.autonomy = "auto" if autonomy == "auto" else "ask"
         self.owns = list(owns or [])
+        # "worker": started with what the task needs (worker.py); `tools` are the MCP servers it gets beside that
+        self.setup = "worker" if setup == "worker" else "full"
+        self.tools = list(tools or [])
         # the Claude Code session that started this run: its panel, band and tools see it, others do not
         self.owner = owner or ""
         self.owner_surface = (
@@ -389,6 +393,7 @@ class Run:
                 "model": self.model, "effort": self.effort, "label": self.label, "cwd": self.cwd,
                 "host_session_id": self.host_session_id,
                 "status": self.status, "activity": self.activity, "autonomy": self.autonomy,
+                "setup": self.setup, "tools": self.tools,
                 "started_at": self.started_at, "elapsed_s": round(end - self.started_at, 1),
                 "quiet_s": quiet, "stuck": quiet >= STUCK_AFTER_S,
                 "usage": dict(self.usage), "events": self.seq, "error": self.error,

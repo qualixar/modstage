@@ -159,11 +159,13 @@ Remove: `claude plugin uninstall modstage@modstage`. To try it from a clone with
 
 ### 3. Codex, Hermes, Qoder and OpenCode
 
+Codex gets a plugin: a skill, so it knows when to hand work over, and ModStage's tools. The others get the tools.
+
 ```bash
 git clone https://github.com/qualixar/modstage "$HOME/modstage" && "$HOME/modstage/bridge/modstage-cli" setup
 ```
 
-This copies ModStage to `~/.modstage/app` and adds it to each of these apps you have, with the app's own `mcp add` (the config is backed up to `~/.modstage/backups` first). Name one to do only that: `modstage-cli setup codex`. It also installs or updates the Antigravity plugin. Restart the app, then ask it to open ModStage: it gives you a one-time link to the full panel. Run it again to update.
+This copies ModStage to `~/.modstage/app` and adds it to each of these apps you have, with the app's own command (the config is backed up to `~/.modstage/backups` first). Name one to do only that: `modstage-cli setup codex`. It also installs or updates the Antigravity plugin. Restart the app, then ask it to open ModStage: it gives you a one-time link to the full panel. Run it again to update.
 
 ### 4. Standalone browser UI and terminal TUI
 
@@ -303,6 +305,8 @@ Create `~/.modstage/agents.json`:
 | `MODSTAGE_SLM_MESH` | `1` | set `0` to turn off the SuperLocalMemory mirror |
 | `MODSTAGE_NO_CLIENT` | unset | `1` uses the plain, non-animated panel |
 
+**Agents start light.** Claude, Codex, Antigravity and Grok load what the task needs, not your whole setup, so a first message costs 42% to 68% fewer tokens (measured on one Mac with many skills and MCP servers; the numbers are in the [changelog](CHANGELOG.md)). Your permission rules, hooks around tool calls, approvals and the project's own rules stay. Put what the agent must know in the task. Add one MCP server with `tools: ["name"]`, write rules for every light run in `~/.modstage/worker.md`, or turn **Light start** off in the panel to load everything.
+
 An idle agent gives its memory back. A quiet Codex agent is closed after 10 minutes and reopens its own saved thread when you message it. Other agents can only be restarted with a short recap of the run, so they are closed after an hour. The run stays in the panel either way. An agent still using the processor, or with a command running, is left alone. To change the time, set `idle_close_min` in `~/.modstage/settings.json` (Codex waits that many minutes, others six times as long; `0` turns it off). Not available on Windows yet.
 
 Hermes can start a gateway of its own for a run. When your last Hermes run closes, ModStage asks Hermes to stop that gateway. It only does this for a gateway Hermes started by itself during a run, with nothing connected to it, and Hermes refuses while it has work in hand. A gateway you installed or started by hand is never touched.
@@ -346,7 +350,7 @@ The conformance harness drives every adapter through protocol fakes at zero toke
 
 ## Roadmap
 
-- **OpenAI Codex Host Plugin** — Native Codex host integration speaking MCP stdio so Codex can orchestrate all 10 CLIs through the same ModStage bridge, workspace board, and telemetry layer.
+- **Light start for Muse, Qoder, Hermes and OpenCode**, once each has a switch whose effect can be measured.
 
 ## Credits
 

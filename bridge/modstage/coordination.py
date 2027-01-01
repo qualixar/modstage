@@ -91,13 +91,17 @@ SANDBOXED_SHELL = {"codex"}
 
 
 def brief(run) -> str:
+    from . import worker
     from .claims import BOARD
     host_name = "ModStage" if getattr(run, "host_session_id", "") else "Claude Code"
     lines = [
         f"You are running as a subagent of {host_name} (run {run.id}, {run.spec.get('name', run.engine)}).",
         f"{host_name} or the user may send you new instructions while you work: follow the newest one.",
-        "Other agents may be working in this same folder at the same time.",
     ]
+    alone = worker.is_worker(run) and not run.owns and not BOARD.others(run)
+    if not alone:
+        lines.append("Other agents may be working in this same folder at the same time.")
+    lines += worker.brief(run)
     if run.owns:
         lines.append(f"You own these files or patterns; change only these unless told otherwise: {', '.join(run.owns)}.")
     others = BOARD.owners_brief(run)
@@ -112,6 +116,9 @@ def brief(run) -> str:
     else:
         shell = (f"Without those tools, use the shell: {CLI} claim <paths> | release <path|all> | send <run|all> <text> | "
                  "inbox | status. ")
+    if alone:  # every board call is a turn; an edit claims its file by itself (claims.py)
+        tools, shell = ("No other agent works in this folder now, so skip the stage_* board tools. Each file you edit is claimed "
+                        "for you. If an edit is refused or a message names another agent, call stage_join and stage_inbox. "), ""
     lines += [
         tools + shell + "The board is mirrored at .modstage/STATE.md (read it, never edit it).",
         "Do not touch git branches, worktrees, or files outside the task.",

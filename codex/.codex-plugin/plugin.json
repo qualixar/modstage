@@ -1,0 +1,39 @@
+{
+  "name": "modstage",
+  "version": "0.3.0",
+  "description": "Run Claude Code, Antigravity, Grok, Muse and more beside Codex: watch every step, steer them mid-run, approve their risky actions in one place.",
+  "author": {
+    "name": "Varun Pratap Bhardwaj",
+    "url": "https://github.com/qualixar"
+  },
+  "homepage": "https://github.com/qualixar/modstage",
+  "repository": "https://github.com/qualixar/modstage",
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "multi-agent",
+    "claude-code",
+    "antigravity",
+    "orchestration"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./servers.json",
+  "interface": {
+    "displayName": "ModStage",
+    "shortDescription": "Your other coding agents, beside Codex.",
+    "longDescription": "Run Claude Code, Antigravity, Grok, Muse and more beside Codex: watch every step, steer them mid-run, approve their risky actions in one place.",
+    "developerName": "Qualixar",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive"
+    ],
+    "logo": "./assets/logo.png",
+    "composerIcon": "./assets/logo.png",
+    "brandColor": "#D97757",
+    "defaultPrompt": [
+      "Open ModStage beside this chat.",
+      "Hand the tests to Claude in ModStage and keep going here.",
+      "Ask Antigravity to review this change in ModStage."
+    ]
+  }
+}

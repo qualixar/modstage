@@ -166,6 +166,8 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(await ui.find({ text: /Auto for every run: on/ })).toBeTruthy()
     await ui.press({ key: 'auto-default' })
     expect(b.standing).toBe('ask')
+    await ui.press({ key: 'setup-default' })
+    expect([b.setup, b.standing]).toEqual(['full', 'ask'])   // one setting saved, the other left alone
     await ui.press({ key: 'full-panel' })
     expect(JSON.stringify(ran)).toContain('http://127.0.0.1:5555/?k=once')
     expect(JSON.stringify(await $.tool.call({ tool: 'mcp__modstage__stage_panel' } as any))).toContain('5555/?k=once')

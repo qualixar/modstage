@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, board_api, commands, hermes_gateway, history, idle, media, registry, settings, telemetry_service, ui_host
+from . import __version__, board_api, commands, hermes_gateway, history, idle, media, registry, settings, telemetry_service, ui_host, worker
 from .board import all_boards, board_for
 from .claims import BOARD
 from .run import RUNS, Run
@@ -83,6 +83,16 @@ def start_run(body: dict, owner: str) -> Run:
     owns = body.get("owns") or []
     if not isinstance(owns, list) or not all(isinstance(o, str) for o in owns):
         raise ValueError("owns must be a list of file paths or glob patterns")
+    setup = body.get("setup") or settings.load()["setup"]
+    if setup not in worker.SETUPS:
+        raise ValueError("setup must be worker or full")
+    tools = body.get("tools") or []
+    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+        raise ValueError("tools must be a list of MCP server names")
+    if tools and spec.get("protocol") not in worker.TAKES_TOOLS:
+        raise ValueError(f"{spec.get('name', engine)} always runs with its own MCP servers and takes no others: start it without tools")
+    if engine not in worker.ENGINES:
+        setup = "full"  # the others have no light start yet
     registry.check_model(engine, body.get("model"))
     effort = str(body.get("effort") or "").strip()
     registry.check_effort(engine, body.get("model"), effort)
@@ -91,7 +101,8 @@ def start_run(body: dict, owner: str) -> Run:
     host_sid = str(body.get("host_session_id") or "") if surface == "antigravity" else ""
     run = Run(spec, prompt, cwd, body.get("model"), body.get("label"), body.get("autonomy") or settings.load()["autonomy"], owns,
               owner=owner, effort=effort, host_session_id=host_sid,
-              owner_surface=surface, owner_hash=ohash)
+              owner_surface=surface, owner_hash=ohash, setup=setup, tools=tools)
+    worker.tools(run)  # an unknown tool name is refused before anything starts
     run.start_images = files_from(body)
     RUNS[run.id] = run
     BOARD.register(run)
@@ -439,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         parts = [p for p in url.path.split("/") if p]
         if parts == ["agents"]:
-            return self._reply(200, {**registry.doctor(), "default_autonomy": settings.load()["autonomy"]})
+            return self._reply(200, {**registry.doctor(), "default_autonomy": settings.load()["autonomy"], "default_setup": settings.load()["setup"]})
         if parts == ["coordination"]:
             return self._reply(200, {
                 "board": "on",

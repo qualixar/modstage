@@ -132,6 +132,7 @@ declare module 'claude-code' {
       launchAutonomy: 'ask' | 'auto'
       /** the person's standing choice for every new run, kept by the bridge */
       defaultAutonomy: 'ask' | 'auto'
+      defaultSetup: 'worker' | 'full'
       /** what the panel shows: blocks hidden or opened, the stream filter and search, the restart question, the board's addressee */
       view: {
         hide: Array<'launcher' | 'tiles' | 'telemetry' | 'board'>

@@ -46,6 +46,11 @@ class ClaimBoard:
     def owners_brief(self, run) -> str:
         return board_for(run.cwd).brief_claims(run.id)
 
+    def others(self, run) -> bool:
+        """Is anybody else at work in this folder: a run that is starting or running, or a claim another holds?"""
+        from .run import LIVE, RUNS
+        return bool(self.owners_brief(run)) or any(r is not run and r.cwd == run.cwd and r.status in LIVE for r in list(RUNS.values()))
+
     def ended(self, run) -> None:
         board_for(run.cwd).leave(run.id)
         bg(MESH.left, run)

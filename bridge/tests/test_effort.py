@@ -43,6 +43,11 @@ class CatalogTest(unittest.TestCase):
 
 
 class StartTest(unittest.TestCase):
+    def setUp(self):  # the built-in agents, whatever this machine's own agents.json changes
+        patch = mock.patch.object(registry, "HOME", Path(tempfile.mkdtemp()))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_grok_gets_its_flag_next_to_the_model_flag(self):
         spec = registry.load()["grok"]
         self.assertEqual(registry.argv(spec, "grok-4.7", "low"), ["grok", "agent", "-m", "grok-4.7", "--effort", "low", "stdio"])
