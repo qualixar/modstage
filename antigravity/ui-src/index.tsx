@@ -159,7 +159,7 @@ function ModStageApp() {
     let alive = true;
     const init = async () => {
       if (!webMode) {
-        const app = new App({ name: 'ModStage', version: '0.2.5' }, {});
+        const app = new App({ name: 'ModStage', version: '0.3.0' }, {});
         setMcpApp(app);
         app.ontoolresult = (result: any) => {
           if (!alive) return;
@@ -432,6 +432,12 @@ function ModStageApp() {
           onDefaultAutonomy={(autonomy) =>
             runSafely(async () => {
               await callTool('app_settings', { autonomy });
+              await refresh(false);
+            })
+          }
+          onDefaultSetup={(setup) =>
+            runSafely(async () => {
+              await callTool('app_settings', { setup });
               await refresh(false);
             })
           }

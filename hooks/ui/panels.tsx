@@ -20,6 +20,7 @@ export type PanelAction =
   | { type: 'boardPost'; to: string; text: string }
   | { type: 'follow' }
   | { type: 'defaultAutonomy'; autonomy: 'ask' | 'auto' }
+  | { type: 'defaultSetup'; setup: 'worker' | 'full' }
   | { type: 'fullPanel' }
   | { type: 'openPane'; pane: PaneName }
   | { type: 'closePane'; pane: PaneName }
@@ -83,7 +84,7 @@ export function toggleBlock(v: View, block: Block): View {
 export const shown = (v: View, b: Block): boolean => !v.hide.includes(b)
 
 /** The tool row: model refresh, bridge restart (two steps), and a toggle per block. */
-export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}, standing: 'ask' | 'auto' = 'ask') {
+export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAction) => void, pressed: Pressed = {}, standing: 'ask' | 'auto' = 'ask', setup: 'worker' | 'full' = 'worker') {
   const { Box, Text, Button } = el
   const toggle = (b: Block, on: string, off: string) => (
     <Button key={`blk:${b}`} label={shown(v, b) ? on : off}
@@ -97,6 +98,8 @@ export function drawToolbar(el: any, v: View, liveRuns: number, act: (a: PanelAc
         <Button key="full-panel" label="Full panel ↗" variant="primary" onPress={() => act({ type: 'fullPanel' })} />
         <Button key="auto-default" label={standing === 'auto' ? '● Auto for every run: on' : '○ Auto for every run: off'}
           onPress={() => act({ type: 'defaultAutonomy', autonomy: standing === 'auto' ? 'ask' : 'auto' })} />
+        <Button key="setup-default" label={setup === 'worker' ? '● Light start: on' : '○ Light start: off'}
+          onPress={() => act({ type: 'defaultSetup', setup: setup === 'worker' ? 'full' : 'worker' })} />
         <Button key="pane:telemetry" label="Telemetry ↗" onPress={() => act({ type: 'openPane', pane: 'telemetry' })} />
         <Button key="pane:board" label="Board ↗" onPress={() => act({ type: 'openPane', pane: 'board' })} />
         {toggle('launcher', 'Hide launcher', 'Show launcher')}

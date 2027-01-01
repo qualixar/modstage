@@ -2,6 +2,43 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.3.0 - 2027-01-02
+
+### Added
+
+- **Light start: an agent no longer pays for your whole setup before it does any work.** An agent in ModStage is a subagent with one task, but its CLI loaded everything your own app loads: every skill name, every MCP server, memory and long rules, sent again on every turn. New runs of Claude, Codex, Antigravity and Grok now start with what the task needs. The first "hi" on one Mac with a large setup:
+
+  | Agent | Before | Light | Less |
+  |---|---|---|---|
+  | Grok | 102,900 tokens | 32,500 | 68% |
+  | Claude | 57,800 | 21,700 | 62% |
+  | Antigravity | 30,500 | 13,500 | 56% |
+  | Codex | 32,000 | 18,400 | 42% |
+
+  - **Your protections stay:** permission rules, the hooks around tool calls (a guard against deletes, for example) and approvals. Your sign-in is used where it is, never copied. If a light start cannot be prepared safely, the run starts in full and says why.
+  - **Still there:** the project's own rules and skills, and the agent's file, shell and web tools.
+  - **Left out:** your personal skill lists, memory, plugins and other MCP servers. The agent is told where your skills are and can read one when it needs it.
+  - `tools: ["name"]` on `stage_start` gives a run one MCP server by name, from any app here. An unknown name is refused.
+  - `~/.modstage/worker.md` holds your own short rules for every light run.
+  - **Light start** in the panel turns it off for all new runs, and `setup: "full"` for one run.
+  - Muse, Qoder, Hermes, OpenCode, Kimi and Qwen Code start as before. Muse's first message is mostly its own instructions, and the others have no switch whose effect we could measure.
+- **A ModStage plugin for Codex.** `modstage-cli setup codex` now installs a plugin with a skill, so Codex knows when to use ModStage, and its MCP server. A Codex without plugins gets the MCP server alone, as before.
+
+### Changed
+
+- **Open in Claude Code shows the full panel** beside the conversation in the desktop app, the same one Antigravity has. Pressing it again brings that tab back instead of opening another.
+- An agent working alone in a folder no longer spends turns on the shared board. Its edits still claim their files.
+- Codex, Hermes, Qoder and OpenCode get each ModStage answer once. They used to get it twice, in words and as data.
+
+### Fixed
+
+- **Open did nothing in Claude Code when the ModStage tab was behind another tab.** Opening a pane that is already open does not bring it forward.
+
+### Upgrading
+
+- New runs start light. If you relied on an agent in ModStage having your memory or MCP servers, name them in `tools`, or turn Light start off.
+- A bridge that is already running keeps the old code. After updating, restart it from the panel, or restart your computer.
+
 ## 0.2.5 - 2026-12-31
 
 ### Fixed

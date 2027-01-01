@@ -15,7 +15,7 @@ import os
 import threading
 import time
 
-from . import commands, hermes_commands, questions
+from . import commands, hermes_commands, questions, worker
 from .board_api import OPS
 from .coordination import agent_env, antigravity_env, brief, dropped_keys, mcp_server
 from .images import attached, b64, split, with_paths
@@ -108,10 +108,13 @@ class AcpAdapter:
         self.stderr_tail: list[str] = []
         self.allowed_for_run: set[tuple[str, str]] = set()
         auto = list(run.spec.get("auto_args") or []) if run.autonomy == "auto" else []
-        self.rpc = StdioRpc(argv(run.spec, run.model, run.effort) + auto, run.cwd, on_notify=self._notify,
+        own = worker.prepared(run, worker.antigravity_dir) if run.engine == "antigravity" else None
+        light = ["--gemini-dir", str(own)] if own else []
+        apart = worker.prepared(run, worker.grok_env) if run.engine == "grok" else None
+        self.rpc = StdioRpc(argv(run.spec, run.model, run.effort) + light + auto, run.cwd, on_notify=self._notify,
                             on_request=self._request, on_exit=self._exited,
                             on_stderr=self._stderr, jsonrpc=True,
-                            env={**agent_env(run), **antigravity_env(run)}, drop=dropped_keys(run))
+                            env={**agent_env(run), **antigravity_env(run), **(apart or {})}, drop=dropped_keys(run))
 
     # ---- control ----
 
@@ -130,7 +133,7 @@ class AcpAdapter:
         mcp = mcp_server(run)
         stage = {"name": "modstage", "command": mcp["command"], "args": mcp["args"],
                    "env": [{"name": k, "value": v} for k, v in mcp["env"].items()]}
-        session = self.rpc.call("session/new", {"cwd": run.cwd, "mcpServers": [stage]}, timeout=180)
+        session = self.rpc.call("session/new", {"cwd": run.cwd, "mcpServers": [stage, *worker.acp_servers(run)]}, timeout=180)
         self.session_id = session.get("sessionId")
         run.set(session_id=self.session_id)
         wanted = run.model

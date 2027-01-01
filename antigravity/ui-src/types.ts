@@ -244,6 +244,7 @@ export type BoardPayload = {
 
 export type StatePayload = {
   default_autonomy?: 'ask' | 'auto';
+  default_setup?: 'worker' | 'full';
   cwd?: string;
   workspace?: string;
   bridge_error?: string;

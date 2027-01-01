@@ -141,14 +141,17 @@ class SessionPanel(unittest.TestCase):
 class Setup(Home):
     def test_each_app_is_added_with_its_own_command_and_backed_up(self):
         base = Path(tempfile.mkdtemp())
-        calls = []
+        calls, plugins = [], True
 
         def run(argv, **kw):
             calls.append(argv)
-            if "add" in argv:
+            if argv[1:3] == ["plugin", "add"] and plugins:
+                with (base / ".codex/config.toml").open("a") as f:
+                    f.write(f'[plugins."{argv[3]}"]\n')
+            if argv[1:3] == ["mcp", "add"]:
                 with (base / ".codex/config.toml").open("a") as f:
                     f.write("# modstage-mcp-app\n")
-            return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0 if plugins or "plugin" not in argv else 2, "", "")
 
         (base / ".codex").mkdir()
         (base / ".codex/config.toml").write_text("model = 1\n")
@@ -156,9 +159,17 @@ class Setup(Home):
                 mock.patch.object(setup_hosts.shutil, "which", side_effect=lambda e: "/bin/codex" if e == "codex" else None), \
                 mock.patch.object(setup_hosts.subprocess, "run", side_effect=run), mock.patch("builtins.print"):
             self.assertEqual(setup_hosts.main(["codex", "hermes"]), 0)
+            as_plugin, calls[:], plugins = list(calls), [], False
+            self.assertEqual(setup_hosts.main(["codex"]), 0)
             self.assertEqual(setup_hosts.main(["codex"]), 0)
             self.assertEqual(setup_hosts.main(["emacs"]), 2)
         app = Path(self.home, "app")
+        self.assertEqual([c[1:] for c in as_plugin], [
+            ["plugin", "remove", "modstage@qualixar-modstage"], ["plugin", "marketplace", "remove", "qualixar-modstage"],
+            ["plugin", "marketplace", "add", str(app)], ["plugin", "add", "modstage@qualixar-modstage"]])
+        for name in ("codex/.codex-plugin/plugin.json", "codex/skills/modstage/SKILL.md", "codex/servers.json", ".agents/plugins/marketplace.json"):
+            self.assertTrue((app / name).is_file(), name)
+        calls = [c for c in calls if c[1] == "mcp"]  # a Codex without plugins gets the MCP server alone
         self.assertEqual(calls[0], ["/bin/codex", "mcp", "add", "modstage", "--env", "MODSTAGE_HOST=codex", "--", "bash",
                                     str(app / "antigravity/bin/modstage-mcp-app")])
         self.assertEqual([c[2] for c in calls], ["add", "remove", "add"])  # a second run replaces, never doubles
@@ -186,6 +197,18 @@ class Setup(Home):
             self.assertNotIn("ms-nonce", out)
         self.assertFalse(Path(self.home, "settings.json").exists())
         self.assertTrue([t for t in mcp_app.offered_tools("antigravity") if t["name"] == "app_settings"])
+
+    def test_a_model_is_not_given_the_same_answer_twice(self):
+        both = {"content": [{"type": "text", "text": "2 runs"}], "structuredContent": {"runs": [1, 2]}, "isError": False}
+        self.assertEqual(mcp_app.for_model("codex", "stage_status", both), {"content": both["content"], "isError": False})
+        self.assertIs(mcp_app.for_model("antigravity", "stage_status", both), both)  # its panel reads them
+        self.assertIn("structuredContent", both, "the caller's own copy is untouched")
+
+    def test_the_codex_skill_reads_as_yaml_and_is_short_enough_to_be_listed_whole(self):
+        text = Path(__file__).resolve().parents[2].joinpath("codex/skills/modstage/SKILL.md").read_text()
+        about = next(line for line in text.splitlines() if line.startswith("description: "))[len("description: "):]
+        self.assertNotIn(": ", about, "a colon breaks the header")
+        self.assertLessEqual(len(about), 160)
 
     def test_a_linked_antigravity_plugin_is_left_alone(self):
         home = Path(tempfile.mkdtemp())

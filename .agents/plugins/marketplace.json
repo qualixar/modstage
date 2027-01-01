@@ -1,0 +1,20 @@
+{
+  "name": "qualixar-modstage",
+  "interface": {
+    "displayName": "Qualixar ModStage"
+  },
+  "plugins": [
+    {
+      "name": "modstage",
+      "source": {
+        "source": "local",
+        "path": "./codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

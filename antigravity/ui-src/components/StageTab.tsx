@@ -37,6 +37,7 @@ interface StageTabProps {
   onAnswer: (runId: string, approvalId: string, answers: Record<string, string[]>) => Promise<void>;
   onCommands: (runId: string, search: string) => Promise<Command[]>;
   onDefaultAutonomy: (autonomy: Autonomy) => Promise<void>;
+  onDefaultSetup: (setup: 'worker' | 'full') => Promise<void>;
   onAutonomy: (runId: string, autonomy: Autonomy) => Promise<void>;
   onRefreshModels: () => Promise<void>;
   streamExpanded?: boolean;
@@ -75,6 +76,7 @@ export function StageTab({
   onAnswer,
   onCommands,
   onDefaultAutonomy,
+  onDefaultSetup,
   onAutonomy,
   onRefreshModels,
   streamExpanded = false,
@@ -328,6 +330,22 @@ export function StageTab({
                 {standing === 'auto'
                   ? 'On: agents edit files and run commands without asking you.'
                   : 'Off: risky steps wait for you. On, agents edit files and run commands without asking.'}
+              </span>
+            </label>
+            <label class="auto-switch">
+              <input
+                type="checkbox"
+                id="setupDefault"
+                checked={state.default_setup === 'worker'}
+                onChange={(e) => {
+                  void onDefaultSetup((e.target as HTMLInputElement).checked ? 'worker' : 'full').catch(() => {});
+                }}
+              />
+              <span>
+                <strong>Light start for every new run</strong>{' '}
+                {state.default_setup === 'worker'
+                  ? 'On: Claude, Codex, Antigravity and Grok load only what the task needs. Your permission rules and guards stay.'
+                  : 'Off: each agent first loads all your skills, memory and tools. On, a run costs far fewer tokens.'}
               </span>
             </label>
             <div class="agents-grid" id="agentsGrid">

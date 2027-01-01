@@ -14,7 +14,7 @@ import tempfile
 import threading
 from collections import deque
 
-from . import commands
+from . import commands, worker
 from .coordination import agent_env, brief, dropped_keys, mcp_server
 from .detail import args_detail, clip, edit_detail
 from .images import attached, with_paths
@@ -48,6 +48,7 @@ class CliStreamAdapter:
         self.reusable_between_turns = True
         self._lock = threading.Lock()
         self._mcp_cfg_path: str | None = None
+        self._worker_settings: str | None = None  # the settings file of a light start
         self._stderr_tail: deque[str] = deque(maxlen=5)
         self._seen_msg_ids: set[str] = set()
         self._turn_base: dict[str, float] = {"input": 0, "cached": 0, "output": 0, "cost": 0.0}
@@ -57,6 +58,7 @@ class CliStreamAdapter:
         self._allowed_for_run: set[str] = set()
 
     def start(self) -> None:
+        worker.prepared(self.run, worker.claude_settings)  # decided before the task text, which says how it started
         self._launch(self._first_prompt(), self.run.start_images)
 
     def _first_prompt(self) -> str:
@@ -89,19 +91,23 @@ class CliStreamAdapter:
         self._release_asks()
         with self._lock:
             proc = self.proc
-            cfg_path = self._mcp_cfg_path
-            self._mcp_cfg_path = None
+            files = [f for f in (self._mcp_cfg_path, self._worker_settings) if f]
+            self._mcp_cfg_path = self._worker_settings = None
         if proc is not None and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(2)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        if cfg_path:
-            try:
-                os.unlink(cfg_path)
-            except OSError:
-                pass
+        for path in files:
+            self._remove(path)
+
+    @staticmethod
+    def _remove(path: str) -> None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
     def _ensure_mcp_cfg_file(self) -> str:
         with self._lock:
@@ -115,7 +121,7 @@ class CliStreamAdapter:
             try:
                 os.chmod(path, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump({"mcpServers": {"modstage": mcp}}, fh)
+                    json.dump({"mcpServers": {**worker.tools(self.run), "modstage": mcp}}, fh)
             except Exception:
                 try:
                     os.unlink(path)
@@ -138,6 +144,12 @@ class CliStreamAdapter:
         if not run.spec.get("keep_user_mcp"):
             cmd.append("--strict-mcp-config")
         cmd += ["--mcp-config", cfg_path]
+        if self._worker_settings:  # a turn is a process of its own: the last one's file goes
+            self._remove(self._worker_settings)
+            self._worker_settings = None
+        if (light := worker.prepared(run, lambda: worker.claude_args(run)) if run.engine == "claude" else None) is not None:
+            flags, self._worker_settings = light
+            cmd += flags
         if self.session_id:
             cmd += ["--resume", self.session_id]
         attach = run.spec.get("attach_args")  # a CLI that takes files on its command line (Qoder)

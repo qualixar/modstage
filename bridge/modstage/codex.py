@@ -7,7 +7,7 @@ import os
 
 from . import __version__
 
-from . import commands, questions
+from . import commands, questions, worker
 from .coordination import agent_env, brief, dropped_keys, mcp_server
 from .images import attached, split, with_paths
 from . import registry
@@ -73,6 +73,13 @@ class CodexAdapter:
                   "sandbox": "workspace-write", "developerInstructions": brief(run),
                   # our board tools only touch the coordination board, so they never need a prompt
                   "config": {"mcp_servers": {"modstage": {**mcp_server(run), "default_tools_approval_mode": "approve"}}}}
+        light = worker.prepared(run, lambda: worker.codex_config(run))
+        if light is not None:
+            servers = {**light.pop("mcp_servers"), **params["config"]["mcp_servers"]}
+            params["config"].update(light, mcp_servers=servers)
+            params["developerInstructions"] = brief(run)
+        elif run.tools:
+            params["config"]["mcp_servers"].update(worker.tools(run))
         if run.effort:
             params["config"]["model_reasoning_effort"] = run.effort   # the same key as ~/.codex/config.toml
         if run.model:

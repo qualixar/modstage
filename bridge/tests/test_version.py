@@ -16,6 +16,8 @@ class VersionTest(unittest.TestCase):
     def test_manifest_and_bridge_agree(self):
         manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
         self.assertEqual(manifest["version"], __version__)
+        for other in ("antigravity/plugin.json", "codex/.codex-plugin/plugin.json"):
+            self.assertEqual(json.loads((ROOT / other).read_text())["version"], __version__, other)
 
     def test_no_hardcoded_versions_left_in_the_bridge(self):
         for path in (ROOT / "bridge" / "modstage").glob("*.py"):

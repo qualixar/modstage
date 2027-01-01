@@ -1,7 +1,8 @@
 """`modstage-cli setup`: put ModStage into the other apps on this machine, with each app's own command.
 
 ModStage is copied to ~/.modstage/app, so an update of the Claude Code plugin or of a checkout never leaves an app
-pointing at a folder that is gone. Each app then gets one MCP server named `modstage`. Run it again to update.
+pointing at a folder that is gone. Codex gets a plugin (a skill and the MCP server); the others get one MCP server named
+`modstage`. Run it again to update.
 """
 
 from __future__ import annotations
@@ -15,7 +16,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]  # a checkout, the Claude Code plugin, or ~/.modstage/app itself
 COPIED = ("antigravity/panel.html", "antigravity/plugin.json", "antigravity/mcp_config.json", "antigravity/bin",
-          "antigravity/assets", "antigravity/rules", "bridge/modstage", "bridge/modstage-cli", "bridge/bridge.sh")
+          "antigravity/assets", "antigravity/rules", "codex", ".agents/plugins/marketplace.json", "bridge/modstage", "bridge/modstage-cli", "bridge/bridge.sh")
+
+
+PLUGIN = "modstage@qualixar-modstage"
 
 
 def _home() -> Path:
@@ -26,7 +30,8 @@ def _hosts() -> dict[str, dict]:
     home = Path.home()
     return {
         "codex": {"exe": "codex", "name": "Codex", "config": Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml",
-                  "remove": ["mcp", "remove", "modstage"], "add": ["mcp", "add", "modstage", "--env", "MODSTAGE_HOST=codex", "--"]},
+                  "remove": ["mcp", "remove", "modstage"], "add": ["mcp", "add", "modstage", "--env", "MODSTAGE_HOST=codex", "--"],
+                  "plugin": PLUGIN},
         "hermes": {"exe": "hermes", "name": "Hermes", "config": Path(os.environ.get("HERMES_HOME") or home / ".hermes") / "config.yaml",
                    "remove": ["mcp", "remove", "modstage"], "add": ["mcp", "add", "modstage", "--env", "MODSTAGE_HOST=hermes", "--command"],
                    "args_flag": "--args", "answer": "y\n"},
@@ -102,6 +107,20 @@ def add_to(host: str, app: Path) -> str:
         shutil.copy2(found, kept)
     if spec["remove"] and _mentions(config):
         _run([exe, *spec["remove"]], spec.get("answer", ""))
+    if (plugin := spec.get("plugin")) and (app / "codex").is_dir():
+        # out first, so an older copy never stays; that it was not there is no error
+        market = plugin.split("@")[1]
+        for step in (["plugin", "remove", plugin], ["plugin", "marketplace", "remove", market]):
+            _run([exe, *step])
+        said = ""
+        for step in (["plugin", "marketplace", "add", str(app)], ["plugin", "add", plugin]):
+            code, said = _run([exe, *step])
+            if code:
+                break
+        else:
+            if config.is_file() and plugin in config.read_text(encoding="utf-8", errors="replace"):
+                return f"{spec['name']}: plugin installed; start a new chat in {spec['name']}"
+        # an older CLI without plugins: the MCP server alone still works
     if host == "opencode" and _mentions(config):
         return "OpenCode: already set up; restart OpenCode"
     tail = ["bash", *([spec["args_flag"]] if spec.get("args_flag") else []), server]

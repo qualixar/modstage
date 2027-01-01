@@ -36,6 +36,8 @@ const claudeFeeds = atom({ plugin: 'modstage', key: 'claudeFeeds' } as const, {}
 const launchAgent = atom({ plugin: 'modstage', key: 'launchAgent' } as const, '')
 const launchModel = atom({ plugin: 'modstage', key: 'launchModel' } as const, '')
 const launchEffort = atom({ plugin: 'modstage', key: 'launchEffort' } as const, '')
+// how a new run starts when nobody says: 'worker' = light (worker.py), 'full' = everything the CLI loads by itself
+const defaultSetup = atom({ plugin: 'modstage', key: 'defaultSetup' } as const, 'worker' as 'worker' | 'full')
 const defaultAutonomy = atom({ plugin: 'modstage', key: 'defaultAutonomy' } as const, 'ask' as 'ask' | 'auto')
 const launchAutonomy = atom({ plugin: 'modstage', key: 'launchAutonomy' } as const, 'ask' as 'ask' | 'auto')
 // what the panel shows: hidden and opened blocks, the stream filter and search, the restart question, the board's addressee
@@ -382,11 +384,48 @@ function ensureTimer($: any): void {
 
 let refreshingAgents = false
 let refreshingSince = 0
-/** The full panel (the one Antigravity shows) for this session: in the desktop app's own Browser pane when it can be
- *  reached, else in the person's browser. */
+/** One call to a tool of the desktop app itself; undefined where there is no desktop app, or it refused. */
+async function appCall($: any, server: string, tool: string, args: Json): Promise<string | undefined> {
+  return $.mcp.call(server, tool, args).then(
+    (r: any) => (r?.isError ? undefined : (r?.content ?? []).map((c: any) => c?.text ?? '').join('\n')), () => undefined)
+}
+
+/** The full panel beside the conversation, in the desktop app's Browser pane. The tab this session already has is
+ *  shown again, so pressing Open ten times does not leave ten tabs. False when there is no such pane here. */
+async function showInApp($: any, url: string): Promise<boolean> {
+  const origin = new URL(url).origin
+  let shown = false
+  const listed = await appCall($, 'Claude_Browser', 'tabs_context', {})
+  try {
+    const tabs = JSON.parse(listed?.match(/\{[\s\S]*\}/)?.[0] ?? '{}').tabs ?? []
+    const mine = tabs.find((t: any) => t?.origin === origin)
+    if (mine) shown = (await appCall($, 'Claude_Browser', 'tabs_select', { tabId: String(mine.tabId) })) !== undefined
+  } catch { /* a list in another shape: open a new tab */ }
+  if (!shown) shown = (await appCall($, 'Claude_Browser', 'preview_start', { url })) !== undefined
+  // the pane may sit behind another tab or be hidden: bring it forward
+  if (shown) await appCall($, 'ccd_view', 'show_pane', { pane: 'preview' })
+  return shown
+}
+
+/** Bring a pane of ours to the front. Opening one that is open already leaves it behind the tab that covers it, and
+ *  `focus` is refused while the person is pressing our band, so it is closed first. */
+async function raisePane($: any, id: string, title: string): Promise<void> {
+  await $.ui.close({ id }).catch(() => undefined)
+  await $.ui.open({ id, title, focus: true })
+}
+
+/** What Open does: the full panel beside the conversation, else our own pane. */
+async function openStage($: any): Promise<void> {
+  ensureTimer($)
+  const url = await call($, 'POST', '/ui', { cwd: await $.session.cwd() }).then((d: any) => String(d.url ?? ''), () => '')
+  if (url && await showInApp($, url)) return
+  await raisePane($, PANE, 'ModStage')
+}
+
+/** The full panel (the one Antigravity shows) for this session: in the desktop app when it can be, else in the
+ *  person's browser. */
 async function openFullPanel($: any, url: string): Promise<void> {
-  const inApp = await $.mcp.call('Claude_Browser', 'preview_start', { url }).then((r: any) => !r?.isError, () => false)
-  if (inApp) return
+  if (await showInApp($, url)) return
   const opener = [['open', url], ['xdg-open', url]]
   for (const argv of opener) {
     if (await $.process.run(argv).then((r: any) => r.exitCode === 0, () => false)) return
@@ -407,6 +446,8 @@ async function refreshAgents($: any): Promise<StageAgent[]> {
       await update($, defaultAutonomy, () => standing)
       await update($, launchAutonomy, () => standing)
     }
+    const setup = d.default_setup === 'full' ? 'full' : 'worker'
+    if ((await read($, defaultSetup)) !== setup) await update($, defaultSetup, () => setup)
     return d.agents as StageAgent[]
   } catch {
     return (await read($, agents)) as StageAgent[]
@@ -615,6 +656,12 @@ async function performAction($: any, a: AnyAction): Promise<boolean | void> {
         await update($, defaultAutonomy, () => saved)
         await update($, launchAutonomy, () => saved)
         $.ui.toast(saved === 'auto' ? 'ModStage: new runs go ahead without asking you' : 'ModStage: new runs ask before risky steps')
+        return
+      }
+      case 'defaultSetup': {
+        const saved = (await call($, 'POST', '/settings', { setup: a.setup })).setup as 'worker' | 'full'
+        await update($, defaultSetup, () => saved)
+        $.ui.toast(saved === 'worker' ? 'ModStage: new runs start light, with what the task needs' : 'ModStage: new runs load your full setup')
         return
       }
       case 'autoFromHere': await call($, 'POST', `/runs/${a.runId}/autonomy`, { autonomy: 'auto', by: 'panel' }); break
@@ -1022,6 +1069,8 @@ export const register: Register = on => {
           effort: { type: 'string', description: "Thinking effort (for example low, medium, high, xhigh, max). stage_agents lists the levels each agent and model takes; omit for the CLI's own default (stated there). Refused for an agent or model that has none." },
           label: { type: 'string', description: 'Short title for the panel' },
           autonomy: { type: 'string', enum: ['ask', 'auto'], description: "Leave out: the user's own setting applies. ask: risky actions wait for the user; auto: answered automatically" },
+          setup: { type: 'string', enum: ['worker', 'full'], description: "Leave out: the user's own setting applies. worker: starts light, without the user's memory, skill lists and MCP servers, so put what it must know in the prompt. full: loads everything the user's own app loads; only for long open-ended work" },
+          tools: { type: 'array', items: { type: 'string' }, description: "MCP servers this task needs, by name, for example ['superlocalmemory']. A light start has none but ModStage's own" },
           owns: { type: 'array', items: { type: 'string' }, description: 'Files or globs this run owns (other runs are told not to edit them)' },
           images: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of image files (png, jpg, gif, webp, up to 10 MB) to hand the agent with this text. When the user drags an image into chat, pass its path. An agent whose CLI takes no image inside a message is given the path.' },
           files: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of any other files to hand over: video, sound, PDF, larger images. The agent gets their paths.' },
@@ -1147,8 +1196,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'modstage' }, async $ => {
-    ensureTimer($)
-    await $.ui.open({ id: PANE, title: 'ModStage' })
+    await openStage($)
     return { text: 'ModStage opened.' }
   })
 
@@ -1160,7 +1208,7 @@ export const register: Register = on => {
     if (refused) throw new Error(`${refused}. Pass cwd: an absolute project folder.`)
     const started = await call($, 'POST', '/runs', {
       engine: e.engine, prompt: e.prompt, model: e.model, effort: e.effort, label: e.label, images: e.images, files: e.files,
-      autonomy: e.autonomy, owns: e.owns, cwd: e.cwd ?? (await $.session.cwd()),
+      autonomy: e.autonomy, setup: e.setup, tools: e.tools, owns: e.owns, cwd: e.cwd ?? (await $.session.cwd()),
     })
     await $.ui.open({ id: PANE, title: 'ModStage' })
     ensureTimer($)
@@ -1336,12 +1384,14 @@ export const register: Register = on => {
     // a Claude Code subagent's tab is claude:<id>; a bridge run of the headless claude engine keeps its own id
     const native = new Set(liveClaude((await read($, claudeRuns)) as RunSummary[]).map(r => r.id))
     const open = async (id?: string) => {
+      if (!id) return openStage($)
       ensureTimer($)
-      if (id) await select($, id)
-      await $.ui.open({ id: PANE, title: 'ModStage' })
+      await select($, id)
+      await raisePane($, PANE, 'ModStage')
     }
-    const openInbox = async () => {
-      await open()
+    const openInbox = async () => {  // approvals are answered in our own pane: the card is at its top
+      ensureTimer($)
+      await raisePane($, PANE, 'ModStage')
     }
     const mine = (
       <Box flexDirection="row" columnGap={1} flexWrap={compact ? undefined : 'wrap'}>
@@ -1451,7 +1501,7 @@ export const register: Register = on => {
         {allRuns.length === 0 ? drawSetup(els, plugged) : null}
       </Box>
     ) : null
-    const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow, (await read($, defaultAutonomy)) as 'ask' | 'auto')
+    const toolsEl = drawToolbar(els, v, allRuns.filter(r => RUNNING.has(r.status)).length, act, pressedNow, (await read($, defaultAutonomy)) as 'ask' | 'auto', (await read($, defaultSetup)) as 'worker' | 'full')
     const bottom = run ? drawComposer(els, run, canType, act, pressedNow, look, (await read($, closing)) as string) : null
     // Desktop: the head is one vector picture sized to the pane, drawn right here (it animates by itself, so it needs no
     // frame clock). Terminal: a small Client animates the text head; the tabs and the transcript are ordinary pane

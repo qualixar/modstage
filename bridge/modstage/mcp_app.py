@@ -778,6 +778,7 @@ def build_state(
         "fetched_at": time.time(),
         "agents": agents,
         "default_autonomy": str(agents_res.get("default_autonomy") or "ask"),
+        "default_setup": str(agents_res.get("default_setup") or "full"),
         "runs": all_runs,
         "scoped_runs": scoped_runs,
         "host_subagents": host_subagents,
@@ -852,6 +853,8 @@ def _tools() -> list[dict]:
                     "effort": {"type": "string", "description": "Optional reasoning effort level."},
                     "label": {"type": "string", "description": "Optional short display label."},
                     "autonomy": {"type": "string", "enum": ["ask", "auto"], "description": "Leave out: the person's own setting applies. ask = risky steps wait for them, auto = answered at once."},
+                    "setup": {"type": "string", "enum": ["worker", "full"], "description": "Leave out: the person's own setting applies. worker = starts light, without their memory, skill lists and MCP servers, so put what it must know in the prompt. full = everything their own app loads; only for long open-ended work."},
+                    "tools": {"type": "array", "items": {"type": "string"}, "description": "MCP servers this task needs, by name. A light start has none but ModStage's own."},
                     "owns": {"type": "array", "items": {"type": "string"}, "description": "Files or globs this run owns on the board."},
                     "images": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute image file paths."},
                     "files": {"type": "array", "items": {"type": "string"}, "description": "Optional absolute paths of any other files (video, audio, PDF, large images)."},
@@ -985,7 +988,7 @@ def _tools() -> list[dict]:
         {"name": "app_start", "description": "App UI start run", "inputSchema": {"type": "object", "properties": {"engine": {"type": "string"}, "prompt": {"type": "string"}, "cwd": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"}, "autonomy": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}, "host_session_id": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_send", "description": "App UI send message", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "text": {"type": "string"}, "now": {"type": "boolean"}, "files": {"type": "array", "items": {"type": "string"}}}}, "_meta": APP_ONLY},
         {"name": "app_media", "description": "App UI read a piece of a run's media file", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "media_id": {"type": "string"}, "offset": {"type": "integer"}}}, "_meta": APP_ONLY},
-        {"name": "app_settings", "description": "App UI change the person's settings", "inputSchema": {"type": "object", "properties": {"autonomy": {"type": "string"}}}, "_meta": APP_ONLY},
+        {"name": "app_settings", "description": "App UI change the person's settings", "inputSchema": {"type": "object", "properties": {"autonomy": {"type": "string"}, "setup": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_autonomy", "description": "App UI switch a run to Auto or back", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}, "autonomy": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_upload", "description": "App UI hand over a file in chunks", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "data": {"type": "string"}, "upload_id": {"type": "string"}}}, "_meta": APP_ONLY},
         {"name": "app_interrupt", "description": "App UI interrupt run", "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}}, "_meta": APP_ONLY},
@@ -1139,6 +1142,8 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             **({"effort": args["effort"]} if args.get("effort") else {}),
             **({"label": args["label"]} if args.get("label") else {}),
             **({"autonomy": args["autonomy"]} if args.get("autonomy") else {}),
+            **({"setup": args["setup"]} if args.get("setup") else {}),
+            **({"tools": args["tools"]} if args.get("tools") else {}),
             **({"owns": args["owns"]} if args.get("owns") else {}),
             **({"images": args["images"]} if args.get("images") else {}),
             **({"files": args["files"]} if args.get("files") else {}),
@@ -1236,7 +1241,7 @@ def handle_tool(name: str, args: dict, _trusted_surface: str = "", _meta: dict |
             **({"answers": args["answers"]} if isinstance(args.get("answers"), dict) else {}),
         })
     elif name == "app_settings":
-        out = POOL.for_cwd(None).call("POST", "/settings", {"autonomy": args.get("autonomy")})
+        out = POOL.for_cwd(None).call("POST", "/settings", {k: args[k] for k in ("autonomy", "setup") if args.get(k)})
     elif name == "app_autonomy":
         rid = str(args.get("run_id") or "")
         if not POOL.allow_run(rid, str(args.get("conversation_id") or "")):
@@ -1318,6 +1323,14 @@ def _send(msg: dict) -> None:
         sys.stdout.flush()
 
 
+def for_model(host: str, name: str, result: dict) -> dict:
+    """What a model is given. Apps other than Antigravity draw no panel from these answers, and some hand
+    `structuredContent` to the model beside the same thing in words: the run list would be paid for twice."""
+    if host == "antigravity" or name.startswith("app_") or "structuredContent" not in result:
+        return result
+    return {k: v for k, v in result.items() if k != "structuredContent"}
+
+
 def _dispatch_tool(mid, params: dict) -> None:
     if HOST != "antigravity" and str(params.get("name", "")).startswith("app_"):
         _send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool"}})
@@ -1330,7 +1343,7 @@ def _dispatch_tool(mid, params: dict) -> None:
         )
     except Exception as exc:
         res = {"content": [{"type": "text", "text": f"internal error: {exc}"}], "isError": True}
-    _send({"jsonrpc": "2.0", "id": mid, "result": res})
+    _send({"jsonrpc": "2.0", "id": mid, "result": for_model(HOST, str(params.get("name", "")), res)})
 
 
 def main() -> None:
