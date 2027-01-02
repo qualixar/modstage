@@ -18,12 +18,15 @@ export const shortPath = (path: string, home: string): string => {
 /** How a run is steered, in the words the panel uses. */
 export const steerLabel = (r: RunView): string => (r.steer === 'native' ? 'steerable' : r.steer === 'watch' ? 'watch only' : 'queued messages')
 
+/** Whose CLI an agent is: 'grok' for Grok and for Grok Studio. */
+export const makerOf = (id: unknown): string => String(id ?? '').replace(/-studio$/, '')
+
 /** What the agent may do without asking, as a label and whether it deserves a warning colour. */
 export function autonomyLabel(r: RunView): { text: string; warn: boolean } {
   if (r.autonomy === 'auto') return { text: 'autonomous', warn: true }
   if (r.steer === 'watch') return { text: 'Claude subagent', warn: false }
   if (r.asks) return { text: 'asks first', warn: false }
-  if (r.engine === 'antigravity') return { text: 'read-only', warn: false }
+  if (makerOf(r.engine) === 'antigravity') return { text: 'read-only', warn: false }
   // headless qoder cannot ask: in ask mode what needs permission is refused. Headless claude asks through ModStage,
   // and a Claude Code subagent tab uses Claude Code's own prompts, so both ask first.
   if (r.engine === 'qoder' && r.steer !== 'message') return { text: 'refuses risky steps', warn: false }

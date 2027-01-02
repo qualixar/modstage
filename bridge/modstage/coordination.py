@@ -7,6 +7,8 @@ import os
 import sys
 from pathlib import Path
 
+from . import registry
+
 BRIDGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(BRIDGE_DIR, "modstage-cli")
 
@@ -60,7 +62,7 @@ def antigravity_env(run) -> dict[str, str]:
     """Antigravity-only CLI process override: unlocks Gemini 4's 1M raw window up to 85% (~891K)
     in `agy acp` / headless `agy` subagents when the user has not set their own override.
     Returns {} for Muse, Codex, Claude, Grok, Hermes, and every other engine."""
-    if getattr(run, "engine", "") != "antigravity":
+    if registry.maker_of(run) != "antigravity":
         return {}
     return {"AGY_CLI_AUTO_COMPACT_OVERRIDE": os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE") or AGY_DEFAULT_AUTO_COMPACT}
 
@@ -101,7 +103,7 @@ def brief(run) -> str:
     alone = worker.is_worker(run) and not run.owns and not BOARD.others(run)
     if not alone:
         lines.append("Other agents may be working in this same folder at the same time.")
-    lines += worker.brief(run)
+    lines += worker.brief(run) + registry.studio_brief(run)
     if run.owns:
         lines.append(f"You own these files or patterns; change only these unless told otherwise: {', '.join(run.owns)}.")
     others = BOARD.owners_brief(run)
@@ -110,7 +112,7 @@ def brief(run) -> str:
     tools = ("Coordinate through the workspace board with your stage_join, stage_claim, stage_release, stage_send and "
              "stage_inbox tools: call stage_join first, stage_claim files before editing them, stage_release them when done, "
              "and read stage_inbox between steps. ")
-    if run.engine in SANDBOXED_SHELL:
+    if registry.maker_of(run) in SANDBOXED_SHELL:
         # Their shell sandbox cannot reach the local bridge (the CLI fails with "Operation not permitted"); only the tools can.
         shell = "Do not use the shell for this: your shell cannot reach the board, only those tools can. "
     else:

@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import type { PendingApproval, RunSummary, StatePayload, TabId } from '../types';
 import { classifyRun, LogoMark } from '../utils';
 import { kpiCounts } from '../kpi';
+import { wall } from '../studio';
 
 interface TopBarProps {
   tab: TabId;
@@ -50,6 +51,7 @@ export function TopBar({
   const kpi = kpiCounts(scopedRuns.map(classed), hostSubagents.map(classed));
   const { cliWorking, subWorking, working, cliReady, failed } = kpi;
   const needsYou = scopedInbox.length;
+  const mediaCount = wall(scopedRuns).length;
   const cliOpen = cliReady;
   const cliCompleted = kpi.cliFinished;
   const subCompleted = kpi.subFinished;
@@ -111,6 +113,17 @@ export function TopBar({
               {(working > 0 || needsYou > 0) && (
                 <span class="tab-badge">{needsYou > 0 ? `!${needsYou}` : working}</span>
               )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'studio'}
+              class={`tab ${tab === 'studio' ? 'active' : ''}`}
+              data-tab="studio"
+              onClick={() => onTab('studio')}
+            >
+              Studio
+              {mediaCount > 0 && <span class="tab-badge">{mediaCount}</span>}
             </button>
             <button
               type="button"

@@ -2,6 +2,29 @@
 
 All notable changes to ModStage are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, minor versions may change behaviour; the release notes say when.
 
+## 0.4.0 - 2027-01-02
+
+### Added
+
+- **Grok Studio, Codex Studio and Antigravity Studio, beside Muse Studio.** Each one is the agent you already have, asked for pictures and video instead of code. It uses that agent's sign-in, models and light start, so there is nothing to set up.
+
+  | Studio | Pictures | Video | 3D |
+  |---|---|---|---|
+  | Muse Studio | yes | yes | yes |
+  | Grok Studio | yes | yes, when Grok's zero data retention is off | no |
+  | Codex Studio | yes | no | no |
+  | Antigravity Studio | yes | no | no |
+
+- **A Studio tab in the panel.** Write one brief, pick as many studios as you like, and every picture and clip lands on one wall, each with the name of its maker. Ask for a change under any of them, or filter by pictures, video or 3D.
+- A studio whose tool is missing, refused or at its limit says why. It is told never to draw with code or join stills to pass as a video.
+- The wall shows finished files only: an agent's own check frames, copies of the same file and files it deleted again stay off it. A studio that waits for your answer says so.
+- Grok Studio asks for clips in 720p unless you name another size.
+- The Claude Code, Codex and Antigravity plugins each tell their agent about the studios, so "make this poster in every studio" works in all three.
+
+### Changed
+
+- The launcher lists coding agents and studios apart.
+
 ## 0.3.0 - 2027-01-02
 
 ### Added

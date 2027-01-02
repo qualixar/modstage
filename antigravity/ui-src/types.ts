@@ -1,4 +1,4 @@
-export type TabId = 'stage' | 'board' | 'telemetry';
+export type TabId = 'stage' | 'studio' | 'board' | 'telemetry';
 
 export type ModelInfo = {
   id: string;
@@ -15,6 +15,7 @@ export type AgentInfo = {
   steer: string;
   installed: boolean;
   makes?: string[];
+  studio?: boolean;
   version?: string;
   note?: string;
   install?: string;

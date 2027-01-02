@@ -35,7 +35,7 @@ BUILTIN: list[dict] = [
     {"id": "muse", "name": "Muse", "protocol": "muse-msp", "command": ["muse", "serve"],
      "color": "#A77BFF", "steer": "native", "model_args": ["--model", "{model}"]},
     {"id": "muse-studio", "name": "Muse Studio", "protocol": "muse-exec", "command": ["muse", "exec", "--json"],
-     "vendor": "muse", "makes": ["image", "video", "3d"],
+     "vendor": "muse", "studio": True, "makes": ["image", "video", "3d"],
      # `never` = never stop to ask (nobody could answer); in ask mode it gets no shell, so it can only make media
      "ask_args": ["--approval-mode", "never", "--disable-shell"], "auto_args": ["--trust-workspace", "--approval-mode", "never"],
      "approvals": "cli", "color": "#E879F9", "steer": "queue", "model_args": ["--model", "{model}"]},
@@ -69,6 +69,52 @@ BUILTIN: list[dict] = [
      "model_args": ["-m", "{model}"], "effort_args": ["--reasoning-effort", "{effort}"],
      "efforts": ["low", "medium", "high", "xhigh", "max"]},
 ]
+
+# Studios: a maker's own CLI, asked for pictures and video instead of code. load() builds each one from its maker, so a
+# change to the maker's entry (or switching it off) reaches its studio. Muse Studio stands above on its own: only
+# `muse exec` has Muse's media tools. maker id -> (colour, how it makes things, in its own tools' words)
+STUDIOS: dict[str, tuple[str, str]] = {
+    "grok": ("#FFD98A", "image_gen for a new picture, image_edit to change one, reference_to_video for any clip (resolution_name 720p unless the task names another)"),
+    "codex": ("#A9D1FF", "your built-in image generation tool, for a new picture or a change to one"),
+    "antigravity": ("#BFE8B0", "your built-in image generation (Nano Banana), through its image subagent"),
+}
+NO_VIDEO = ("You have no video tool. When the task asks for a clip, say so and name Grok Studio or Muse Studio; "
+            "never join stills or write code to pass as one.")
+
+
+def _studio(maker: dict) -> dict:
+    colour, tools = STUDIOS[maker["id"]]
+    return {**maker, "id": f"{maker['id']}-studio", "name": f"{maker['name']} Studio", "vendor": maker["id"], "studio": True,
+            "color": colour, "media_tools": tools}
+
+
+def maker_of(run) -> str:
+    """Whose CLI a run is: 'grok' for Grok and for Grok Studio. An agent the person added keeps its own id, whatever vendor it names."""
+    spec = getattr(run, "spec", None) or {}
+    return str(spec.get("vendor") if spec.get("studio") and spec.get("vendor") else run.engine)
+
+
+def _lists(agent_id: str) -> str:
+    """The id whose model list and settings an agent uses: a studio reads its maker's, so each CLI is asked once."""
+    maker = agent_id.removesuffix("-studio")
+    return maker if maker in STUDIOS else agent_id
+
+
+def studio_brief(run) -> list[str]:
+    """What a studio is told on top of what every agent is told (coordination.brief). Muse Studio has its own words."""
+    spec = run.spec
+    if not spec.get("media_tools"):
+        return []
+    lines = [f"You are {spec['name']}, the media studio of this session. Make what the task asks for with {spec['media_tools']}: "
+             "never with code unless the task asks for code, and never with an API key that is billed apart from the person's plan.",
+             "Make exactly the number of files asked for (one when no number is given): each one uses up the person's plan. Save "
+             "them in the working folder, under the name and subfolder the task gives.",
+             "You need no skill or other program for this. Once a file is saved, check only that it is there: the person looks at it themselves.",
+             "When a tool is missing, refused or at its limit, give the exact reason it returned. Never fake a result."]
+    if "video" not in (spec.get("makes") or []):
+        lines.append(NO_VIDEO)
+    return lines + ["End with the path of every file you saved, one per line."]
+
 
 # An agy from before `agy acp`: its print mode, which cannot ask for permission, take a picture or be interrupted.
 AGY_PRINT = {"protocol": "stream-json",
@@ -124,7 +170,11 @@ def not_installed(spec: dict) -> str:
             + (f"Install it: {how}. Then try again." if how else f"Install it and make sure `{spec['command'][0]}` is on PATH, then try again."))
 
 
+PROTOCOLS = ("acp", "codex-app-server", "muse-msp", "muse-exec", "stream-json", "cli-stream")
+
+
 def load() -> dict[str, dict]:
+    studio_ids, studio_entries = {f"{m}-studio" for m in STUDIOS}, []
     agents = {a["id"]: dict(a) for a in BUILTIN}
     if not _agy_has_acp():
         agents["antigravity"].update(AGY_PRINT)
@@ -137,14 +187,28 @@ def load() -> dict[str, dict]:
         for entry in extra:
             if not isinstance(entry, dict) or "id" not in entry:
                 continue
-            if entry.get("disabled"):
-                agents.pop(entry["id"], None)
-                continue
-            merged = {**agents.get(entry["id"], {"steer": "queue", "color": "#CDD6F4", "model_args": []}), **entry}
-            if merged.get("protocol") not in ("acp", "codex-app-server", "muse-msp", "muse-exec", "stream-json", "cli-stream") or not merged.get("command"):
-                continue
-            agents[entry["id"]] = merged
+            if entry["id"] in studio_ids:
+                studio_entries.append(entry)
+            else:
+                _merge(agents, entry)
+    # after the person's own entries, so a studio follows its maker; their entries for a studio itself come last
+    for maker in STUDIOS:
+        if (agents.get(maker) or {}).get("makes"):
+            studio = _studio(agents[maker])
+            agents[studio["id"]] = studio
+    for entry in studio_entries:
+        _merge(agents, entry)
     return agents
+
+
+def _merge(agents: dict[str, dict], entry: dict) -> None:
+    """One entry of the person's agents.json: changes a known agent, adds a new one, or switches one off."""
+    if entry.get("disabled"):
+        agents.pop(entry["id"], None)
+        return
+    merged = {**agents.get(entry["id"], {"steer": "queue", "color": "#CDD6F4", "model_args": []}), **entry}
+    if merged.get("protocol") in PROTOCOLS and merged.get("command"):
+        agents[entry["id"]] = merged
 
 
 def argv(spec: dict, model: str | None, effort: str | None = None) -> list[str]:
@@ -163,6 +227,11 @@ def argv(spec: dict, model: str | None, effort: str | None = None) -> list[str]:
 def _approval_note(spec: dict) -> str:
     """Agents decide for themselves when to ask. Say so when one's own config never asks,
     because then the Needs-you inbox cannot catch its actions."""
+    if spec["id"] == "grok-studio":
+        return ("makes pictures and video on your Grok plan. Video needs Grok's zero data retention off: with it on, Grok "
+                "refuses every clip (/privacy in Grok shows it)")
+    if spec["id"] in ("codex-studio", "antigravity-studio"):
+        return f"makes pictures on your {spec['name'].removesuffix(' Studio')} plan. It has no video tool"
     if spec["id"] == "grok":
         cfg = Path(os.environ.get("GROK_HOME", Path.home() / ".grok")) / "config.toml"
         try:
@@ -508,6 +577,7 @@ def configured_effort(agent_id: str, model: str = "") -> str:
 def efforts_for(agent_id: str, model: str | None) -> tuple[list[str], str]:
     """(effort levels this model takes, the one it uses by default). The agent's own list when its CLI
     has one level set for every model (Grok); else the model's own entry in its catalog."""
+    agent_id = _lists(agent_id)
     spec = load().get(agent_id) or {}
     cached = _models.get(agent_id) or {}
     model = model or cached.get("default_model") or ""
@@ -523,7 +593,7 @@ def check_effort(agent_id: str, model: str | None, effort: str | None) -> None:
         return
     levels, _ = efforts_for(agent_id, model)
     if not levels:
-        hint = (" Its effort is part of the model name: pick the High, Medium or Low model." if agent_id == "antigravity" else "")
+        hint = (" Its effort is part of the model name: pick the High, Medium or Low model." if _lists(agent_id) == "antigravity" else "")
         raise ValueError(f"{agent_id} has no thinking-effort setting ModStage can apply.{hint}")
     if effort not in levels:
         raise ValueError(f"{agent_id} does not offer effort '{effort}' for {model or 'its default model'}. It offers: {', '.join(levels)}")
@@ -639,6 +709,8 @@ def refresh_models(force: bool = False) -> None:
     """Ask installed CLIs for their models in the background: all of them when forced (each Claude Code
     session start), otherwise only lists older than MODELS_TTL. Readers keep the old list meanwhile."""
     for spec in load().values():
+        if _lists(spec["id"]) != spec["id"]:
+            continue  # a studio shows its maker's list
         if shutil.which(spec["command"][0]) and (force or _stale(spec["id"])):
             _background_fetch(spec["id"])
 
@@ -653,6 +725,7 @@ def check_model(agent_id: str, model: str | None) -> None:
     have changed since the cache). Skipped when the CLI listed nothing (it takes any id)."""
     if not model:
         return
+    agent_id = _lists(agent_id)
     for attempt in (0, 1):
         cached = _models.get(agent_id) or {}
         models = cached.get("models") or []
@@ -665,6 +738,7 @@ def check_model(agent_id: str, model: str | None) -> None:
 
 
 def _listing(agent_id: str) -> dict:
+    agent_id = _lists(agent_id)
     cached = _models.get(agent_id)
     spec = load().get(agent_id) or {}
     if not cached:
@@ -729,7 +803,7 @@ def _probe_one(spec: dict) -> dict:
         "logged_in": logged_in, "auth_hint": auth_hint, "login_cmd": login_cmd,
         "command": " ".join(spec["command"]), "note": _approval_note(spec),
         "install": install_hint(spec),
-        "makes": list(spec.get("makes") or []), "asks": asks_person(spec),
+        "makes": list(spec.get("makes") or []), "studio": bool(spec.get("studio")), "asks": asks_person(spec),
         "takes_model": bool(spec.get("model_args")) or spec["protocol"] == "codex-app-server"
         or bool(spec.get("model_via")),
         **_listing(spec["id"]),

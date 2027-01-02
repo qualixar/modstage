@@ -9,7 +9,7 @@ const AGENTS = [
 ]
 
 // Stand in for the bridge: the test's hooks sit beneath the plugin, so they answer its fetches.
-function fakeBridge(on: any, posted: any[], spawned: any[] = [], sent: any[] = []) {
+function fakeBridge(on: any, posted: any[], spawned: any[] = [], sent: any[] = [], agents: any[] = AGENTS) {
   on('agent.spawn', async (_$: any, e: any) => { spawned.push(e); return { agentId: 'cl001', model: e.model ?? 'inherit' } })
   on('session.send', async (_$: any, e: any) => { sent.push(e); return { value: { isSent: true } } })
   on('fs.read', async () => ({ value: 'test-token' }))
@@ -20,7 +20,7 @@ function fakeBridge(on: any, posted: any[], spawned: any[] = [], sent: any[] = [
     const path = new URL(e.url).pathname
     const body = e.init?.body ? JSON.parse(e.init.body) : null
     if (e.init?.method === 'POST' && path === '/runs') posted.push(body)
-    const answer = path === '/agents' ? { agents: AGENTS }
+    const answer = path === '/agents' ? { agents }
       : path === '/runs' && e.init?.method === 'POST' ? { id: 'run00001', autonomy: 'ask' }
       : path === '/runs' ? { runs: [] }
       : path === '/inbox' ? { pending: [] }
@@ -120,4 +120,25 @@ test('on the desktop every agent is a one-line button with its name, no picture,
   for (const x of (await ui.findAll({ type: 'Svg' })) as any[]) expect(x.props.isInteractive).toBeUndefined()
   expect(await ui.find({ key: 'pick:codex' })).toBeTruthy()
   await ui.unmount()
+})
+
+// Studios stand in a row of their own, and every coding agent keeps its button.
+test('the launcher lists studios apart and keeps every coding agent', async ($, on) => {
+  mock.env(on, { HOME: '/home/test' })
+  const coders = ['codex', 'muse', 'grok', 'antigravity', 'qwen', 'opencode', 'hermes', 'claude', 'qoder'].map(id => ({ ...AGENTS[1], id, name: id }))
+  const studios = ['muse-studio', 'grok-studio'].map(id => ({ ...AGENTS[1], id, name: id, studio: true }))
+  const absent = [AGENTS[2], { ...AGENTS[2], id: 'codex-studio', name: 'Codex Studio', studio: true }]
+  const posted: any[] = []
+  fakeBridge(on, posted, [], [], [...coders, ...studios, ...absent])
+  await $.tool.call({ tool: 'mcp__modstage__stage_agents' } as any)
+  const ui: any = await launcherView($, await $.ui.mount({
+    plugin: 'modstage', surface: 'terminal', component: 'Pane', requestId: 'modstage',
+    props: {} as any, viewport: { columns: 110, rows: 60 },
+  }), 'terminal')
+  for (const a of [...coders, ...studios, AGENTS[2]]) expect(await ui.find({ key: `pick:${a.id}` })).toBeDefined()
+  expect(await ui.find({ key: 'studios' })).toBeDefined()
+  expect(await ui.find({ key: 'pick:codex-studio' })).toBeUndefined()  // its CLI is missing: the agent's own button says so
+  await ui.press({ key: 'pick:grok-studio' })
+  await ui.input({ key: 'launch-task:grok-studio', text: 'a boat' })
+  expect(posted[0].engine).toBe('grok-studio')
 })

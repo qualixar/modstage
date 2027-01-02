@@ -124,6 +124,29 @@ html, body {
 .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 8px; flex-wrap: wrap; }
 .section-title { font-weight: 700; font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .section-sub { font-size: 11px; color: var(--tx3); font-weight: 500; }
+.studio { display: flex; flex-direction: column; gap: 10px; }
+.studio .card { display: flex; flex-direction: column; gap: 8px; }
+.studio .section-head { margin-bottom: 0; }
+.studio-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); gap: 8px; }
+.studio-pick { display: flex; align-items: center; gap: 9px; padding: 9px 11px; text-align: left; border-radius: 10px; border: 1.5px solid var(--bd); background: var(--bg3); color: var(--tx); cursor: pointer; font: inherit; }
+.studio-pick:hover:not(:disabled) { border-color: var(--tx3); }
+.studio-pick.picked { border-color: var(--c); background: color-mix(in srgb, var(--c) 15%, var(--bg3)); }
+.studio-pick:disabled { opacity: .45; cursor: not-allowed; }
+.studio-pick-text { display: flex; flex-direction: column; min-width: 0; }
+.studio-pick-text span { font-size: 11px; color: var(--tx2); }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; align-items: start; }
+.wall-card { display: flex; flex-direction: column; gap: 7px; padding: 10px; border-radius: 10px; border: 1px solid var(--bd); background: var(--bg2); color: var(--tx); min-width: 0; font: inherit; text-align: left; }
+.wall-card:has(.media.big) { grid-column: 1 / -1; }
+.wall-card .media { max-width: none; margin: 0; }
+.wall-card .media video, .wall-card .media:not(.big) img { aspect-ratio: 16 / 9; max-height: none; }
+.wall-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.wall-head strong { color: var(--c); white-space: nowrap; }
+.wall-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wall-card.making { align-items: center; justify-content: center; min-height: 210px; border-color: var(--c); cursor: pointer; }
+.wall-card.none { min-height: 90px; justify-content: center; border-style: dashed; cursor: pointer; }
+.wall-empty { grid-column: 1 / -1; padding: 44px 20px; text-align: center; color: var(--tx2); border: 1px dashed var(--bd); border-radius: 10px; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .wall-head strong { color: var(--tx); } }
+[data-theme="light"] .wall-head strong { color: var(--tx); }
 .agents-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 7px; }
 .agent-btn {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px;
@@ -134,8 +157,8 @@ html, body {
 .agent-btn.picked { border-color: var(--accent); background: rgba(217,119,87,.14); }
 .agent-btn.working-bot { border-color: var(--run); background: color-mix(in srgb, var(--run) 14%, var(--bg3)); animation: runGlow 1.5s ease-in-out infinite; }
 .agent-btn.absent { opacity: .62; }
-.agent-name { font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 76px; }
-.agent-sub { font-size: 9.5px; color: var(--tx3); }
+.agent-name { font-size: 11px; line-height: 1.25; font-weight: 700; text-align: center; max-width: 100%; }
+.agent-sub { font-size: 9.5px; color: var(--tx3); text-align: center; }
 .form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--bd); display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 select, input[type="text"], textarea {

@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AgentInfo, Autonomy, Command, EventRow, PendingApproval, RunSummary, StatePayload } from '../types';
+import { codersOf, makesText, studiosOf } from '../studio';
 import { classifyRun, kNum, RobotAvatar, safeHex, usageMetrics } from '../utils';
 import { QuestionCard } from './Ask';
 import { LiveStream } from './LiveStream';
@@ -349,7 +350,7 @@ export function StageTab({
               </span>
             </label>
             <div class="agents-grid" id="agentsGrid">
-              {state.agents.map((a) => {
+              {[...codersOf(state.agents), ...studiosOf(state.agents)].map((a) => {
                 const activeRun = scopedRuns.find(
                   (r) => r.engine === a.id && (r.status === 'running' || r.status === 'starting'),
                 );
@@ -365,7 +366,7 @@ export function StageTab({
                     <RobotAvatar colour={a.color || '#8E9AAF'} state={st} size={32} />
                     <span class="agent-name">{a.name}</span>
                     <span class={`agent-sub ${st === 'working' ? 'pulse' : ''}`} style={st === 'working' ? 'color:var(--run);font-weight:700' : ''}>
-                      {a.installed ? (activeRun ? '● running' : a.makes?.length ? `makes ${a.makes.join(', ')}` : 'ready') : 'missing'}
+                      {a.installed ? (activeRun ? '● running' : a.studio ? makesText(a) : 'ready') : 'missing'}
                     </span>
                   </button>
                 );
