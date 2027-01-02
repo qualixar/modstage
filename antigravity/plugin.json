@@ -2,12 +2,13 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "modstage",
   "displayName": "ModStage",
-  "version": "0.3.0",
-  "description": "Live multi-agent mission control panel inside Antigravity: run, watch, steer mid-turn, and approve Claude Code, Codex, Grok, Meta Muse, Qoder, Hermes, OpenCode, and Antigravity with shared file leases.",
+  "version": "0.4.0",
+  "description": "Live multi-agent mission control panel inside Antigravity: run, watch, steer mid-turn, and approve Claude Code, Codex, Grok, Meta Muse, Qoder, Hermes, OpenCode, and Antigravity with shared file leases. Make pictures and video in Muse Studio, Grok Studio, Codex Studio and Antigravity Studio, on the plans you already have.",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Open ModStage and run Claude Code and Codex side by side on this repo",
-    "Ask Qoder to review the diff while Grok writes tests on the ModStage board"
+    "Ask Qoder to review the diff while Grok writes tests on the ModStage board",
+    "Open ModStage and make this poster in Grok Studio, Codex Studio and Antigravity Studio, so I can pick one"
   ],
   "author": { "name": "Qualixar", "url": "https://qualixar.com" },
   "homepage": "https://github.com/qualixar/modstage",

@@ -1,7 +1,7 @@
 {
   "name": "modstage",
-  "version": "0.3.0",
-  "description": "Claude Code mod: run Codex, Grok, Muse, Antigravity and Claude subagents side by side, watch every step, steer them mid-run",
+  "version": "0.4.0",
+  "description": "Claude Code mod: run Codex, Grok, Muse, Antigravity and Claude subagents side by side, watch every step, steer them mid-run, and make pictures and video in Muse, Grok, Codex and Antigravity Studio",
   "author": {
     "name": "Varun Pratap Bhardwaj",
     "url": "https://github.com/qualixar"

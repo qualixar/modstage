@@ -1,6 +1,6 @@
 {
   "name": "modstage",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Run Claude Code, Antigravity, Grok, Muse and more beside Codex: watch every step, steer them mid-run, approve their risky actions in one place.",
   "author": {
     "name": "Varun Pratap Bhardwaj",
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "ModStage",
     "shortDescription": "Your other coding agents, beside Codex.",
-    "longDescription": "Run Claude Code, Antigravity, Grok, Muse and more beside Codex: watch every step, steer them mid-run, approve their risky actions in one place.",
+    "longDescription": "Run Claude Code, Antigravity, Grok, Muse and more beside Codex: watch every step, steer them mid-run, approve their risky actions in one place. Make pictures and video in Muse, Grok, Codex and Antigravity Studio, on the plans you already have.",
     "developerName": "Qualixar",
     "category": "Developer Tools",
     "capabilities": [
@@ -33,7 +33,7 @@
     "defaultPrompt": [
       "Open ModStage beside this chat.",
       "Hand the tests to Claude in ModStage and keep going here.",
-      "Ask Antigravity to review this change in ModStage."
+      "Make this picture in every ModStage studio, so I can pick one."
     ]
   }
 }

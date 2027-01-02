@@ -66,7 +66,8 @@ let clientFault = ''
 // prompt origins that are the user's own gesture; a peer session, a plugin, a schedule or a task notification is not
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 const RUNNING = new Set(['running', 'starting'])
-const FALLBACK_ENGINES = ['codex', 'muse', 'muse-studio', 'grok', 'antigravity', 'kimi', 'qwen', 'opencode', 'hermes']
+const FALLBACK_ENGINES = ['codex', 'muse', 'muse-studio', 'grok', 'antigravity', 'kimi', 'qwen', 'opencode', 'hermes',
+  'grok-studio', 'codex-studio', 'antigravity-studio']
 // bridge engines that run a headless print CLI that cannot ask: in "ask" what needs permission is refused.
 // The claude engine is not one of them: its permission requests reach Needs you (--permission-prompt-tool, issue #23).
 export const HEADLESS_ASK = new Set(['qoder'])
@@ -972,7 +973,8 @@ export const startDescription = (ids: string[], printAgy = true) =>
   `Leave autonomy out: the user has set whether runs ask before risky actions or go ahead by themselves (Auto). Pass "ask" or "auto" only when the user said so for this run. ` +
   (printAgy ? `Antigravity (headless agy) cannot ask: in "ask" it is read-only (web pages, web search, files in its cwd) and refuses writes, ` +
   `shell commands and files outside cwd, ending the turn blocked; for those, start it with autonomy "auto", ideally in an isolated folder. ` : '') +
-  (ids.includes('muse-studio') ? `muse-studio makes images, video and 3D on the user's Muse plan (codex and grok can make images too). ` : '') +
+  (ids.includes('muse-studio') ? `Studios make media on the user's own plans: muse-studio images, video and 3D; grok-studio images and video; codex-studio and antigravity-studio images only. ` +
+    `For variations, start several studios with the same prompt and a different file name each. ` : '') +
   (ids.includes('claude')
     ? `claude here is its headless print CLI (claude -p), a separate process from this session's own subagents (the Agent tool); ` +
       `in "ask" each action that needs permission waits for the user in Needs you, like any other agent. `
@@ -1214,7 +1216,7 @@ export const register: Register = on => {
     ensureTimer($)
     await select($, started.id)
     const how = started.autonomy === 'auto' ? 'autonomous'
-      : e.engine === 'antigravity' && started.asks === false ? 'read-only: it may read web pages and files in its folder; writes and commands are refused'
+      : (e.engine === 'antigravity' || e.engine === 'antigravity-studio') && started.asks === false ? 'read-only: it may read web pages and files in its folder; writes and commands are refused'
       : e.engine === 'muse-studio' ? 'makes the files on the Muse plan without asking before each one; it has no shell'
       : HEADLESS_ASK.has(e.engine) ? 'headless, cannot ask: actions that need permission are refused and listed when the turn ends'
       : 'asks the user before risky actions'

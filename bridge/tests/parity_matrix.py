@@ -129,7 +129,7 @@ def main() -> int:
         "block) and the per-agent capability as each CLI's own initialize reported it on 16 Oct 2026. Codex is "
         "the only real CLI handed an image through ModStage so far.",
         "- Media agents make: seen live on 22 Dec 2026 for Codex (image) and Muse Studio (image, then a 4 s video as a "
-        "follow-up). Grok's media tools are listed in its ModStage session but were not run: its plan balance was empty.",
+        "follow-up). On 2 Jan 2027 also Grok and Antigravity (one image each); Grok's video tool answered that it is refused while zero data retention is on.",
         "- Queued messages: for ACP agents 'Interrupt and send now' sends session/cancel and the queued prompt runs next; "
         "the fakes show the cancel and the count, not that every ACP CLI starts the queued prompt after a cancel.",
         "- Long turns: the print mode of an older agy carries step events but no thinking text. What agy did during the ~6 quiet "

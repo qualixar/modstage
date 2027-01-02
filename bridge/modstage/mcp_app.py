@@ -837,7 +837,7 @@ def _tools() -> list[dict]:
         },
         {
             "name": "stage_agents",
-            "description": "List all agents plugged into ModStage (Claude, Codex, Grok, Muse, Muse Studio, Qoder, Hermes, OpenCode, Antigravity, Kimi, Qwen Code) with install status, models, and efforts.",
+            "description": "List all agents plugged into ModStage (Claude, Codex, Grok, Muse, their studios for pictures and video, Qoder, Hermes, OpenCode, Antigravity, Kimi, Qwen Code) with install status, models, and efforts.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -846,7 +846,7 @@ def _tools() -> list[dict]:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "engine": {"type": "string", "description": "Agent id: claude, codex, grok, muse, muse-studio (pictures, video and 3D on the Muse plan), qoder, hermes, opencode, antigravity, kimi, qwen."},
+                    "engine": {"type": "string", "description": "Agent id: claude, codex, grok, muse, muse-studio (pictures, video and 3D on the Muse plan), grok-studio (pictures and video), codex-studio and antigravity-studio (pictures), qoder, hermes, opencode, antigravity, kimi, qwen."},
                     "prompt": {"type": "string", "description": "Task for the agent."},
                     "cwd": {"type": "string", "description": "Working directory."},
                     "model": {"type": "string", "description": "Optional model id."},

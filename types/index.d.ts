@@ -92,6 +92,8 @@ export type StageAgent = {
   install?: string
   note: string
   asks?: boolean
+  /** makes pictures, video or 3D instead of code; the launcher lists it apart */
+  studio?: boolean
   /** models the CLI listed (capped); empty when it has no list command */
   models?: Array<{ id: string; label: string; provider?: string; variant?: string; efforts?: string[]; default_effort?: string }>
   /** thinking-effort levels that apply to every model of this agent (Grok), when its models list none */

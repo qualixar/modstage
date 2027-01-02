@@ -289,16 +289,22 @@ export function drawLauncher(el: any, agents: StageAgent[], picked: string, mode
       ) : null}
       {!showPicker ? null : (
         row(el, 'agents', 'agent', [
-        ...ready.map(a => (
+        ...ready.filter(a => !a.studio).map(a => (
           <Button key={`pick:${a.id}`} label={`${a.id === picked ? '● ' : '+ '}${a.name}`}
             variant={a.id === picked ? 'primary' : undefined}
             onPress={() => act({ type: 'pickAgent', engine: a.id === picked ? '' : a.id })} />
         )),
-        ...missing.map(a => (
+        ...missing.filter(a => !a.studio).map(a => (
           <Button key={`pick:${a.id}`} label={`${a.id === picked ? '● ' : '○ '}${a.name} (not installed)`}
             onPress={() => act({ type: 'pickAgent', engine: a.id === picked ? '' : a.id })} />
         )),
       ]))}
+      {/* studios make pictures and video on the same sign-ins; one whose CLI is missing is already in the row above */}
+      {showPicker && ready.some(a => a.studio) ? row(el, 'studios', 'studio', ready.filter(a => a.studio).map(a => (
+        <Button key={`pick:${a.id}`} label={`${a.id === picked ? '● ' : '+ '}${a.name}`}
+          variant={a.id === picked ? 'primary' : undefined}
+          onPress={() => act({ type: 'pickAgent', engine: a.id === picked ? '' : a.id })} />
+      ))) : null}
       {showForm && absent ? (
         <Box key={`missing:${absent.id}`} flexDirection="column">
           <Text wrap="wrap"><Text color={WARN} bold>{absent.name} is not installed on this machine.</Text></Text>
@@ -559,7 +565,7 @@ export function drawSetup(el: any, agents: StageAgent[]) {
       <Text bold>Plugged-in agents</Text>
       {agents.map(a => (
         <Text key={`ag:${a.id}`} wrap="truncate-end">
-          <Text color={a.installed ? (a.color ?? ENGINE[a.id] ?? '#CDD6F4') : '#585B70'}>{a.installed ? '●' : '○'} {a.name.padEnd(12)}</Text>
+          <Text color={a.installed ? (a.color ?? ENGINE[a.id] ?? '#CDD6F4') : '#585B70'}>{a.installed ? '●' : '○'} {a.name.padEnd(19)}</Text>
           <Text dimColor> {a.installed ? (a.version || 'installed') : `not installed. ${installLine(a)}`}</Text>
           <Text dimColor>  ·  {a.steer === 'native' ? 'steerable' : 'queued messages'}</Text>
           {a.installed && a.logged_in === false ? <Text color={BAD}>  ·  not signed in{a.login_cmd ? `: run ${a.login_cmd}` : ''}</Text> : null}

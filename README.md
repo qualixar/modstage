@@ -102,7 +102,8 @@ A Claude Code mod is a plugin of JavaScript or TypeScript event handlers that ru
 - **Model picker per agent**, filled from each CLI's own list (Codex, Grok, Antigravity, OpenCode, Muse, Kimi, Qoder) or, for Claude Code, from its model aliases and your account's extra models.
 - **Thinking-effort picker** for the agents that take one (Codex low to ultra, Muse minimal to max, Grok low to high, Claude Code `low` to `max`, Qoder reasoning effort), with the effort your CLI's own config uses marked as the default. Antigravity carries its effort in the model name; OpenCode's ACP mode offers none.
 - **Images and files.** Hand a run screenshots with `images: ["/abs/path.png"]`: Codex, Muse, Kimi, Qwen Code, OpenCode and Antigravity take them inside the message. The others get the file's path, or their own attach flag. Any other file (video, sound, PDF) goes through `files`, **+ Files**, paste or drop.
-- **Pictures, video and sound that agents make** appear in the stream, and video plays in the full panel. **Muse Studio** makes images, video and 3D on your Muse plan.
+- **Pictures, video and sound that agents make** appear in the stream, and video plays in the full panel. See [Studios](#studios).
+- **Studios for pictures and video.** Muse Studio, Grok Studio, Codex Studio and Antigravity Studio make media on the plans you already have. Send one brief to all of them and pick the best from one wall.
 - **Each CLI's own slash commands and skills.** Type `/` in the panel to search them. Commands that switch approvals off are never passed on.
 - **The same tools in Claude Code.** The panel's tool row has **↻ Models**, **⟲ Restart bridge** (it asks first), and Hide/Show for the launcher and the stats. A **Telemetry** section (tokens, cache hit %, peak context, spend per agent and model) and a **Board** section (claims, roster, messages, posting) fold out, the stream filters by kind and searches, and the launcher shows each CLI's sign-in status and takes Ask/Auto and a folder.
 - **Responsive, user-controlled UI.** Narrow Antigravity sidebars stack cleanly with wrapping `Runs (N)` chips, while wide screens (`>= 980px`) switch to a two-column layout. Every block has **Hide / Show** controls, **Live CLI Stream** offers **S / M / L / Expand stream** sizing plus vertical drag-resize, and the error banner includes a one-click **Restart bridge** recovery button.
@@ -120,12 +121,26 @@ A Claude Code mod is a plugin of JavaScript or TypeScript event handlers that ru
 | Qwen Code | `qwen --acp` | queued, or interrupt and send now | yes |
 | OpenCode | `opencode acp` | queued, or interrupt and send now | yes |
 | Hermes (Nous Research) | `hermes acp` (install: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh \| bash`) | queued, or interrupt and send now | yes, unless `approvals.mode` in Hermes's own config is off (the launcher says so before Start) |
-| Muse Studio (images, video, 3D) | `muse exec` | queued | no shell in ask mode |
+| Muse Studio (pictures, video, 3D) | `muse exec` | queued | no shell in ask mode |
+| Grok, Codex and Antigravity Studio | the same way as their maker above and below | as their maker | as their maker |
 | Antigravity (Gemini) | `agy acp`; an `agy` without it uses print mode | queued, or interrupt and send now | yes; in print mode ask runs are read-only |
 | Claude Code | `claude -p --resume` (Antigravity / CLI) or native mod subagents (Claude Code) | queued / resumed with `--resume` | yes: in ask mode each command or edit that needs permission waits in the inbox (`--permission-prompt-tool`); native mod subagents use Claude Code's own prompts |
 | Qoder | `qodercli -p --resume` | queued / resumed with `--resume` | no: headless, ask mode refuses what needs permission and marks the run blocked; use auto |
 
 Conformance tests drive the adapters in [bridge/tests/](bridge/tests/) and generate [docs/PARITY-MATRIX.md](docs/PARITY-MATRIX.md). Anything else that speaks the [Agent Client Protocol](https://agentclientprotocol.com) can be added with a few lines of config (see [Add your own agent](#add-your-own-agent)). You use your own CLIs and subscriptions; ModStage never sees your credentials.
+
+## Studios
+
+A studio is an agent you already have, asked for pictures and video instead of code. Open the **Studio** tab, write one brief, pick the studios and press the button. Everything they make lands on one wall with its maker's name, and **Ask for a change** continues from that picture.
+
+| Studio | Makes | Runs on |
+|---|---|---|
+| Muse Studio | pictures, video, 3D | your Muse plan |
+| Grok Studio | pictures, video | your Grok plan; Grok refuses video while zero data retention is on (`/privacy` in Grok shows it) |
+| Codex Studio | pictures | your ChatGPT plan |
+| Antigravity Studio | pictures (Nano Banana) | your Google plan |
+
+Or ask in plain words: "make this poster in every studio, 16:9, in the pictures folder". What a plan includes, and how much each file uses, is up to its maker. This Antigravity Studio is a lane in ModStage; the [Antigravity Studio plugin](https://github.com/qualixar/antigravity-studio), which drives Google Flow, is a separate project.
 
 ## Install
 

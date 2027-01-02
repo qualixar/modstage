@@ -19,7 +19,7 @@ from . import commands, hermes_commands, questions, worker
 from .board_api import OPS
 from .coordination import agent_env, antigravity_env, brief, dropped_keys, mcp_server
 from .images import attached, b64, split, with_paths
-from .registry import argv
+from .registry import argv, maker_of
 from .run import Run
 from .stdio_rpc import StdioRpc
 
@@ -108,9 +108,9 @@ class AcpAdapter:
         self.stderr_tail: list[str] = []
         self.allowed_for_run: set[tuple[str, str]] = set()
         auto = list(run.spec.get("auto_args") or []) if run.autonomy == "auto" else []
-        own = worker.prepared(run, worker.antigravity_dir) if run.engine == "antigravity" else None
+        own = worker.prepared(run, worker.antigravity_dir) if maker_of(run) == "antigravity" else None
         light = ["--gemini-dir", str(own)] if own else []
-        apart = worker.prepared(run, worker.grok_env) if run.engine == "grok" else None
+        apart = worker.prepared(run, worker.grok_env) if maker_of(run) == "grok" else None
         self.rpc = StdioRpc(argv(run.spec, run.model, run.effort) + light + auto, run.cwd, on_notify=self._notify,
                             on_request=self._request, on_exit=self._exited,
                             on_stderr=self._stderr, jsonrpc=True,
@@ -182,7 +182,7 @@ class AcpAdapter:
         current = option.get("currentValue") if option else (session.get("models") or {}).get("currentModelId")
         if current == wanted or (current is None and run.spec.get("model_args")):
             run.set(model=wanted)
-            if run.engine == "antigravity":
+            if maker_of(run) == "antigravity":
                 seeded = _agy_acp_window(wanted)
                 if seeded:
                     run.set_usage(context_window=seeded)
@@ -194,7 +194,7 @@ class AcpAdapter:
             else:
                 self.rpc.call("session/set_model", {"sessionId": self.session_id, "modelId": wanted}, timeout=30)
             run.set(model=wanted)
-            if run.engine == "antigravity":
+            if maker_of(run) == "antigravity":
                 seeded = _agy_acp_window(wanted)
                 if seeded:
                     run.set_usage(context_window=seeded)
@@ -316,7 +316,7 @@ class AcpAdapter:
         for model in models.get("availableModels") or []:
             if model.get("modelId") == current:
                 window = (model.get("_meta") or {}).get("totalContextTokens")
-                if window is None and self.run.engine == "antigravity":
+                if window is None and maker_of(self.run) == "antigravity":
                     window = _agy_acp_window(current)
                 self.run.set_usage(context_window=window)
                 self.run.set(model=current)
@@ -372,7 +372,7 @@ class AcpAdapter:
         elif kind == "available_commands_update":
             run.commands = [commands.entry(c.get("name", ""), c.get("description"), (c.get("input") or {}).get("hint"))
                             for c in update.get("availableCommands") or [] if c.get("name")]
-            if run.engine == "hermes":
+            if maker_of(run) == "hermes":
                 threading.Thread(target=self._more_commands, daemon=True).start()
         elif kind == "usage_update":
             used, size = update.get("used"), update.get("size")
@@ -445,7 +445,7 @@ class AcpAdapter:
 
     def command(self, name: str, args: str, files: list[dict] | None = None) -> str:
         """ACP agents read a command from the prompt as typed; a Hermes skill that is switched off is named by its file."""
-        text = hermes_commands.expand(self.run, name, args) if self.run.engine == "hermes" else None
+        text = hermes_commands.expand(self.run, name, args) if maker_of(self.run) == "hermes" else None
         return self.send(text or f"/{name} {args}".strip(), files, shown=f"/{name} {args}".strip())
 
     def _elicit(self, rid, params: dict) -> None:

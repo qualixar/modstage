@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { callTool, setMcpApp, webMode } from './api';
 import { BoardTab } from './components/BoardTab';
 import { StageTab } from './components/StageTab';
+import { StudioTab } from './components/StudioTab';
 import { TelemetryTab } from './components/TelemetryTab';
 import { TopBar } from './components/TopBar';
 import type { EventRow, StatePayload, TabId } from './types';
@@ -159,7 +160,7 @@ function ModStageApp() {
     let alive = true;
     const init = async () => {
       if (!webMode) {
-        const app = new App({ name: 'ModStage', version: '0.3.0' }, {});
+        const app = new App({ name: 'ModStage', version: '0.4.0' }, {});
         setMcpApp(app);
         app.ontoolresult = (result: any) => {
           if (!alive) return;
@@ -462,6 +463,28 @@ function ModStageApp() {
           streamExpanded={streamExpanded}
           onToggleExpandStream={() => setStreamExpanded((v) => !v)}
           onExitExpand={() => setStreamExpanded(false)}
+        />
+      )}
+
+      {tab === 'studio' && (
+        <StudioTab
+          state={state}
+          scopedRuns={scopedRuns}
+          workspaceFilter={workspaceFilter}
+          onStart={async (args) => {
+            const sid = sessionId && sessionId !== '__all__' ? sessionId : state.active_session_id || undefined;
+            await callTool('app_start', { ...args, ...(sid ? { host_session_id: sid } : {}) });
+            await refresh(false);
+          }}
+          onSend={async (runId, text) => {
+            const conv = sessionId || state.active_session_id || undefined;
+            await callTool('app_send', { run_id: runId, text, ...(conv ? { conversation_id: conv } : {}) });
+            await refresh(false);
+          }}
+          onOpenRun={(runId) => {
+            handleSelectRun(runId);
+            setTab('stage');
+          }}
         />
       )}
 

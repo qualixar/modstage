@@ -4,10 +4,13 @@
 export const ENGINE: Record<string, string> = {
   claude: '#F28B6E', // coral
   codex: '#4C9BFF', // blue
+  'codex-studio': '#A9D1FF', // pale blue
   muse: '#A77BFF', // violet
   'muse-studio': '#E879F9', // orchid
   grok: '#F5B93A', // amber
+  'grok-studio': '#FFD98A', // pale amber: a studio is a lighter shade than a coding agent
   antigravity: '#2EC4B6', // teal
+  'antigravity-studio': '#BFE8B0', // sage
   kimi: '#FF6B9D', // pink
   qwen: '#6FCF5B', // green
   opencode: '#8E9AAF', // slate

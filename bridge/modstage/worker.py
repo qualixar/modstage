@@ -23,6 +23,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from .registry import maker_of
+
 SETUPS = ("worker", "full")
 ENGINES = ("claude", "codex", "antigravity", "grok")
 TAKES_TOOLS = ("cli-stream", "codex-app-server", "acp")  # the ways of talking to an agent that can hand it an MCP server
@@ -41,7 +43,7 @@ def home() -> Path:
 
 
 def is_worker(run) -> bool:
-    return getattr(run, "setup", "full") == "worker" and run.engine in ENGINES
+    return getattr(run, "setup", "full") == "worker" and maker_of(run) in ENGINES
 
 
 def _json(path: Path) -> dict:
