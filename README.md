@@ -133,6 +133,9 @@ Conformance tests drive the adapters in [bridge/tests/](bridge/tests/) and gener
 
 A studio is an agent you already have, asked for pictures and video instead of code. Open the **Studio** tab, write one brief, pick the studios and press the button. Everything they make lands on one wall with its maker's name, and **Ask for a change** continues from that picture.
 
+<p align="center"><img src="assets/studio-tab.webp" width="100%" alt="The Studio tab in ModStage. Muse, Grok, Codex and Antigravity Studio are picked, and below them the same astronaut scene as each one made it."></p>
+<p align="center"><sub>One brief, four makers: the pictures each studio made from the same words.</sub></p>
+
 | Studio | Makes | Runs on |
 |---|---|---|
 | Muse Studio | pictures, video, 3D | your Muse plan |

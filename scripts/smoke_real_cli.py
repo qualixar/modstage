@@ -27,6 +27,8 @@ from pathlib import Path
 BRIDGE = Path(__file__).resolve().parents[1] / "bridge"
 PICTURE = ("Make one small 16:9 picture: a red paper boat on a calm lake at sunrise, no text. Save it as pictures/boat with the "
            "right extension.")
+CLIP = ("Make one 4 second 16:9 clip: a red paper boat drifts across a calm lake at sunrise, no text. Save it as clips/boat with "
+        "the right extension.")
 CHANGE = "Make one new version of that picture at night, under a full moon. Save it as pictures/boat-night with the right extension."
 PORT = 47399
 
@@ -54,15 +56,15 @@ def wait(token: str, rid: str, seconds: float, session: str = "") -> dict:
             return d
 
 
-def media_check(token: str, agent: str, model: str | None, work: str, budget: float, session: str) -> dict[str, str]:
+def media_check(token: str, agent: str, model: str | None, work: str, budget: float, session: str, clip: bool = False) -> dict[str, str]:
     """A picture, then a change to it in the same session: both must be real files in the run's folder."""
     began = time.time()
-    started = call(token, "POST", "/runs", {"engine": agent, "cwd": work, "autonomy": "auto", "prompt": PICTURE,
+    started = call(token, "POST", "/runs", {"engine": agent, "cwd": work, "autonomy": "auto", "prompt": CLIP if clip else PICTURE,
                                             **({"model": model} if model else {})}, session=session)
     if "id" not in started:
         return {"start": f"no run: {started}"}
     rid, out = started["id"], {"start": "ok"}
-    for step, name in (("picture", "boat."), ("change", "boat-night.")):
+    for step, name in ((("clip", "boat."),) if clip else (("picture", "boat."), ("change", "boat-night."))):
         if step == "change":
             call(token, "POST", f"/runs/{rid}/send", {"text": CHANGE}, session=session)
         d = wait(token, rid, budget, session=session)
@@ -80,6 +82,7 @@ def main() -> int:
     ap.add_argument("--model")
     ap.add_argument("--approval", action="store_true")
     ap.add_argument("--media", action="store_true", help="a studio: one picture and one change to it")
+    ap.add_argument("--clip", action="store_true", help="a studio that makes video: one 4 second clip")
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--budget-s", type=float, default=240)
     args = ap.parse_args()
@@ -109,8 +112,8 @@ def main() -> int:
             print(json.dumps(reg, indent=1))
             return 1
         session = reg["key"]
-        if args.media:
-            results = media_check(token, args.agent, args.model, os.path.realpath(work), args.budget_s, session)
+        if args.media or args.clip:
+            results = media_check(token, args.agent, args.model, os.path.realpath(work), args.budget_s, session, args.clip)
             print(json.dumps({"agent": args.agent, "model": args.model, **results}, indent=1))
             return 0 if all(not v.startswith("no ") for v in results.values()) else 1
         started = call(token, "POST", "/runs", {"engine": args.agent, "cwd": work, "autonomy": "ask",
