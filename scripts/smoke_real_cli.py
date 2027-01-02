@@ -3,12 +3,13 @@
 
     python3 scripts/smoke_real_cli.py codex --model gpt-6-luna
     python3 scripts/smoke_real_cli.py grok --approval      # also checks an approval reaches the inbox
+    python3 scripts/smoke_real_cli.py grok-studio --media  # one small picture, then a change to it: uses your plan
 
 It starts its own throwaway bridge from this repo (port 47399, a temp MODSTAGE_HOME, mesh off), so it
 never touches the bridge or the installed plugin you use day to day. Checks: start, a streamed reply,
 a follow-up turn, interrupt, close; with --approval, a command that needs permission raises a Needs-you
 item (or, for agents that cannot ask, a visible denial), which this script then DENIES.
-Never run more than two of these at once.
+Never run more than two of these at once, and give the second one another --port.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ import urllib.request
 from pathlib import Path
 
 BRIDGE = Path(__file__).resolve().parents[1] / "bridge"
+PICTURE = ("Make one small 16:9 picture: a red paper boat on a calm lake at sunrise, no text. Save it as pictures/boat with the "
+           "right extension.")
+CHANGE = "Make one new version of that picture at night, under a full moon. Save it as pictures/boat-night with the right extension."
 PORT = 47399
 
 
@@ -50,13 +54,36 @@ def wait(token: str, rid: str, seconds: float, session: str = "") -> dict:
             return d
 
 
+def media_check(token: str, agent: str, model: str | None, work: str, budget: float, session: str) -> dict[str, str]:
+    """A picture, then a change to it in the same session: both must be real files in the run's folder."""
+    began = time.time()
+    started = call(token, "POST", "/runs", {"engine": agent, "cwd": work, "autonomy": "auto", "prompt": PICTURE,
+                                            **({"model": model} if model else {})}, session=session)
+    if "id" not in started:
+        return {"start": f"no run: {started}"}
+    rid, out = started["id"], {"start": "ok"}
+    for step, name in (("picture", "boat."), ("change", "boat-night.")):
+        if step == "change":
+            call(token, "POST", f"/runs/{rid}/send", {"text": CHANGE}, session=session)
+        d = wait(token, rid, budget, session=session)
+        found = [m for m in d.get("media") or [] if m["name"].startswith(name) and work in m["path"]]
+        out[step] = (f"ok {found[-1]['name']} {found[-1]['bytes']} bytes, {time.time() - began:.0f}s" if found
+                     else f"no file ({d.get('status')}): {(d.get('final_text') or d.get('error') or '')[-300:]}")
+    call(token, "POST", f"/runs/{rid}/close", session=session)
+    return {**out, "folder": work}
+
+
 def main() -> int:
+    global PORT
     ap = argparse.ArgumentParser()
     ap.add_argument("agent")
     ap.add_argument("--model")
     ap.add_argument("--approval", action="store_true")
+    ap.add_argument("--media", action="store_true", help="a studio: one picture and one change to it")
+    ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--budget-s", type=float, default=240)
     args = ap.parse_args()
+    PORT = args.port
 
     home = tempfile.mkdtemp(prefix="modstage-smoke-")
     work = tempfile.mkdtemp(prefix="modstage-smoke-work-")
@@ -82,6 +109,10 @@ def main() -> int:
             print(json.dumps(reg, indent=1))
             return 1
         session = reg["key"]
+        if args.media:
+            results = media_check(token, args.agent, args.model, os.path.realpath(work), args.budget_s, session)
+            print(json.dumps({"agent": args.agent, "model": args.model, **results}, indent=1))
+            return 0 if all(not v.startswith("no ") for v in results.values()) else 1
         started = call(token, "POST", "/runs", {"engine": args.agent, "cwd": work, "autonomy": "ask",
                                                 "prompt": "Reply with the single word PONG and nothing else.",
                                                 **({"model": args.model} if args.model else {})},
