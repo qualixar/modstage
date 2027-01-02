@@ -16,6 +16,7 @@ import type { BoardView, PaneName, PanelAction, View } from './ui/panels.tsx'
 import { bandRuns, drawHead, drawTabs, forClient, statusGlyph } from './ui/stage.tsx'
 import { widthFor } from './ui/head.ts'
 import { colourOf } from './ui/palette.ts'
+import { makerOf } from './ui/format.ts'
 import { drawTranscript, FIRST_PAGE, PAGE } from './ui/transcript.tsx'
 import { stackBand } from './ui/bands.ts'
 import type { Action, StageProps } from './ui/stage.tsx'
@@ -792,7 +793,7 @@ export const fenced = (s: unknown, max = 6000) =>
 export function efforts(a: StageAgent): string {
   const per = (a.models ?? []).filter(m => m.efforts?.length)
   const levels = a.efforts?.length ? a.efforts : per[0]?.efforts
-  if (!levels?.length) return a.id === 'antigravity' ? '\n    effort: part of the model name (pick the High, Medium or Low model)' : ''
+  if (!levels?.length) return makerOf(a.id) === 'antigravity' ? '\n    effort: part of the model name (pick the High, Medium or Low model)' : ''
   const same = !per.length || per.every(m => m.efforts!.join() === levels.join())
   return `\n    effort: ${levels.join(', ')}${same ? '' : ' (the exact levels differ by model)'}; default ${a.default_effort || "(the CLI's own)"}`
 }
@@ -1216,7 +1217,7 @@ export const register: Register = on => {
     ensureTimer($)
     await select($, started.id)
     const how = started.autonomy === 'auto' ? 'autonomous'
-      : (e.engine === 'antigravity' || e.engine === 'antigravity-studio') && started.asks === false ? 'read-only: it may read web pages and files in its folder; writes and commands are refused'
+      : makerOf(e.engine) === 'antigravity' && started.asks === false ? 'read-only: it may read web pages and files in its folder; writes and commands are refused'
       : e.engine === 'muse-studio' ? 'makes the files on the Muse plan without asking before each one; it has no shell'
       : HEADLESS_ASK.has(e.engine) ? 'headless, cannot ask: actions that need permission are refused and listed when the turn ends'
       : 'asks the user before risky actions'

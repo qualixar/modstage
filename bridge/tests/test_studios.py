@@ -125,7 +125,30 @@ class MakerTest(StudioCase):
         self.assertEqual((run.engine, run.setup), ("grok-studio", "worker"))
 
 
+class WallTest(StudioCase):
+    def test_a_file_the_agent_deleted_again_is_not_listed(self):
+        run = make_run("grok-studio")
+        kept, scrap = Path(run.cwd) / "shot.png", Path(run.cwd) / "t0.png"
+        for i, f in enumerate((kept, scrap)):
+            f.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(40 + i))
+            self.assertTrue(run.add_media(str(f)))
+        scrap.unlink()
+        self.assertEqual([m["name"] for m in run.summary()["media"]], ["shot.png"])
+
+
 class BriefTest(StudioCase):
+    def test_an_agent_the_person_added_keeps_its_own_start_whatever_vendor_it_names(self):
+        self.own({"id": "my-claude", "name": "Mine", "vendor": "claude", "protocol": "acp", "command": ["x"]})
+        run = make_run("grok")
+        run.engine, run.spec, run.setup = "my-claude", registry.load()["my-claude"], "worker"
+        self.assertFalse(worker.is_worker(run))
+        self.assertNotIn("started light", coordination.brief(run))
+
+    def test_a_grok_clip_is_asked_for_in_720p_and_not_inspected_at_length(self):
+        text = coordination.brief(make_run("grok-studio"))
+        self.assertIn("720p", text)
+        self.assertIn("check only that it is there", text)
+
     def test_a_studio_is_told_to_make_media_and_never_to_fake_it(self):
         text = coordination.brief(make_run("grok-studio"))
         self.assertIn("Grok Studio", text)

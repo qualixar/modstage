@@ -399,7 +399,7 @@ class Run:
                 "usage": dict(self.usage), "events": self.seq, "error": self.error,
                 "session_id": self.session_id, "pending": list(self.pending.values()),
                 "blocked": self.blocked, "queued": self.queued,
-                "media": [dict(m) for m in self.media[-50:]], "allowance": self.allowance, "commands": len(self.commands),
+                "media": [dict(m) for m in self.media if os.path.isfile(m["path"])][-50:], "allowance": self.allowance, "commands": len(self.commands),
                 "asks": asks_person(self.spec),
                 "waiting_on_user": bool(self.pending),
                 "touched": self.touched[-50:], "owns": self.owns, "approval_note": self.approval_note, "coordination": self.coordination,

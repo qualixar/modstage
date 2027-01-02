@@ -74,7 +74,7 @@ BUILTIN: list[dict] = [
 # change to the maker's entry (or switching it off) reaches its studio. Muse Studio stands above on its own: only
 # `muse exec` has Muse's media tools. maker id -> (colour, how it makes things, in its own tools' words)
 STUDIOS: dict[str, tuple[str, str]] = {
-    "grok": ("#FFD98A", "image_gen for a new picture, image_edit to change one, reference_to_video for any clip"),
+    "grok": ("#FFD98A", "image_gen for a new picture, image_edit to change one, reference_to_video for any clip (resolution_name 720p unless the task names another)"),
     "codex": ("#A9D1FF", "your built-in image generation tool, for a new picture or a change to one"),
     "antigravity": ("#BFE8B0", "your built-in image generation (Nano Banana), through its image subagent"),
 }
@@ -89,8 +89,9 @@ def _studio(maker: dict) -> dict:
 
 
 def maker_of(run) -> str:
-    """Whose CLI a run is: 'grok' for Grok and for Grok Studio."""
-    return str((getattr(run, "spec", None) or {}).get("vendor") or run.engine)
+    """Whose CLI a run is: 'grok' for Grok and for Grok Studio. An agent the person added keeps its own id, whatever vendor it names."""
+    spec = getattr(run, "spec", None) or {}
+    return str(spec.get("vendor") if spec.get("studio") and spec.get("vendor") else run.engine)
 
 
 def _lists(agent_id: str) -> str:
@@ -108,6 +109,7 @@ def studio_brief(run) -> list[str]:
              "never with code unless the task asks for code, and never with an API key that is billed apart from the person's plan.",
              "Make exactly the number of files asked for (one when no number is given): each one uses up the person's plan. Save "
              "them in the working folder, under the name and subfolder the task gives.",
+             "You need no skill or other program for this. Once a file is saved, check only that it is there: the person looks at it themselves.",
              "When a tool is missing, refused or at its limit, give the exact reason it returned. Never fake a result."]
     if "video" not in (spec.get("makes") or []):
         lines.append(NO_VIDEO)

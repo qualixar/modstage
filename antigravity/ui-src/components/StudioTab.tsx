@@ -1,8 +1,8 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
-import { briefFor, makesText, studiosOf, wall, wants } from '../studio';
+import { briefFor, makesText, studiosOf, studioStates, wall, wants } from '../studio';
 import type { RunSummary, StatePayload } from '../types';
-import { classifyRun, RobotAvatar, safeHex } from '../utils';
+import { RobotAvatar, safeHex } from '../utils';
 import { AttachRow, MediaView, useAttachments } from './Media';
 
 const PAGE = 12; // a clip in a host arrives through tool calls, so the wall loads a page at a time
@@ -36,8 +36,7 @@ export function StudioTab({ state, scopedRuns, workspaceFilter, onStart, onSend,
   const chosen = able.filter((s) => picked.includes(s.id));
   const cwd = cwdDraft || (workspaceFilter !== '__all__' ? workspaceFilter : '') || state.cwd || '';
   const runs = scopedRuns.filter((r) => ids.has(r.engine) || r.media?.length);
-  const busy = runs.filter((r) => ids.has(r.engine) && classifyRun(r).isWorking);
-  const refused = runs.filter((r) => ids.has(r.engine) && !classifyRun(r).isWorking && !r.media?.length);
+  const { waiting, busy, empty } = studioStates(scopedRuns, ids);
   const items = wall(runs, kind);
 
   const toggle = (id: string) => {
@@ -119,6 +118,13 @@ export function StudioTab({ state, scopedRuns, workspaceFilter, onStart, onSend,
       </div>
 
       <div class="wall" id="studioWall">
+        {waiting.map((r) => (
+          <button key={r.id} type="button" class="wall-card making" style="--c:var(--warn)" onClick={() => onOpenRun(r.id)}>
+            <RobotAvatar colour={r.color || '#8E9AAF'} state="waiting" size={56} />
+            <strong>{r.name} needs you</strong>
+            <span class="muted">{r.pending?.[0]?.title || 'It asked a question'} · press to answer</span>
+          </button>
+        ))}
         {busy.map((r) => (
           <button key={r.id} type="button" class="wall-card making" style={`--c:${safeHex(r.color)}`} onClick={() => onOpenRun(r.id)}>
             <RobotAvatar colour={r.color || '#8E9AAF'} state="working" size={56} />
@@ -126,10 +132,10 @@ export function StudioTab({ state, scopedRuns, workspaceFilter, onStart, onSend,
             <span class="muted">{r.activity || 'working'} · {r.elapsed_s}s</span>
           </button>
         ))}
-        {refused.map((r) => (
+        {empty.map((r) => (
           <button key={r.id} type="button" class="wall-card none" style={`--c:${safeHex(r.color)}`} onClick={() => onOpenRun(r.id)}>
             <strong>{r.name} made no file</strong>
-            <span class="muted">{r.error || 'Open the run to read its answer.'}</span>
+            <span class="muted">{r.error || `${r.label}: open the run to read why.`}</span>
           </button>
         ))}
         {items.slice(0, shown).map(({ run, item }) => (
@@ -155,7 +161,7 @@ export function StudioTab({ state, scopedRuns, workspaceFilter, onStart, onSend,
             )}
           </div>
         ))}
-        {!items.length && !busy.length && !refused.length && (
+        {!items.length && !busy.length && !waiting.length && !empty.length && (
           <div class="wall-empty">Nothing made yet. Pick one or more studios above, write what you want, and every picture and clip appears here.</div>
         )}
       </div>

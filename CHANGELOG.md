@@ -17,6 +17,8 @@ All notable changes to ModStage are recorded here. The format follows [Keep a Ch
 
 - **A Studio tab in the panel.** Write one brief, pick as many studios as you like, and every picture and clip lands on one wall, each with the name of its maker. Ask for a change under any of them, or filter by pictures, video or 3D.
 - A studio whose tool is missing, refused or at its limit says why. It is told never to draw with code or join stills to pass as a video.
+- The wall shows finished files only: an agent's own check frames, copies of the same file and files it deleted again stay off it. A studio that waits for your answer says so.
+- Grok Studio asks for clips in 720p unless you name another size.
 - The Claude Code, Codex and Antigravity plugins each tell their agent about the studios, so "make this poster in every studio" works in all three.
 
 ### Changed

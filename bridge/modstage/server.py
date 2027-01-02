@@ -91,7 +91,7 @@ def start_run(body: dict, owner: str) -> Run:
         raise ValueError("tools must be a list of MCP server names")
     if tools and spec.get("protocol") not in worker.TAKES_TOOLS:
         raise ValueError(f"{spec.get('name', engine)} always runs with its own MCP servers and takes no others: start it without tools")
-    if (spec.get("vendor") or engine) not in worker.ENGINES:
+    if (spec.get("vendor") if spec.get("studio") else engine) not in worker.ENGINES:
         setup = "full"  # the others have no light start yet
     registry.check_model(engine, body.get("model"))
     effort = str(body.get("effort") or "").strip()
